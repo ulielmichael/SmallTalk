@@ -30,6 +30,9 @@ public class NavBar extends HorizontalLayout {
 
         Nav links = new Nav();
         links.addClassName("st-nav-links");
+        Anchor newApp = new Anchor("/app/", "New app");
+        newApp.setRouterIgnore(true);
+        links.add(newApp);
         User user = UserService.getAuthenticatedUser();
         if (currentPage.isEmpty()) {
             links.add(section("features", "Features"), section("security", "Security"),

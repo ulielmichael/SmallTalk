@@ -6,6 +6,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -62,16 +64,18 @@ public class GroupService {
 
     /** Opens the private chat between two users. There is only ever one such chat. */
     public Group openDirectChat(String userId, String otherUserId) {
-        if (userId.equals(otherUserId) || !userRepository.existsById(otherUserId)) {
+        if (userId.equals(otherUserId)) {
             throw new IllegalArgumentException("User not found");
         }
-        String first = userId.compareTo(otherUserId) < 0 ? userId : otherUserId;
-        String second = first.equals(userId) ? otherUserId : userId;
-        String id = "direct:" + first + "|" + second;
+        // Made of public ids, because the chat id is visible to both users.
+        String id = Stream.of(userId, otherUserId)
+                .map(email -> userRepository.findById(email)
+                        .orElseThrow(() -> new IllegalArgumentException("User not found")).getPublicId())
+                .sorted().collect(Collectors.joining("_", "direct_", ""));
         return groupRepository.findById(id).orElseGet(() -> {
             Group chat = new Group(id, "Private chat", null, true);
-            chat.addUserId(first);
-            chat.addUserId(second);
+            chat.addUserId(userId);
+            chat.addUserId(otherUserId);
             try {
                 groupRepository.insert(chat);
             } catch (DuplicateKeyException e) {
@@ -115,6 +119,15 @@ public class GroupService {
     /** Groups made by the first version have no owner, so any member may manage them. */
     public boolean canManage(Group group, String userId) {
         return !group.isDirect() && (group.getOwnerId() == null || group.getOwnerId().equals(userId));
+    }
+
+    /** The other side of a private chat. */
+    public String otherUser(String chatId, String userId) {
+        Group chat = requireMember(chatId, userId);
+        if (!chat.isDirect()) {
+            throw new IllegalArgumentException("This is not a private chat");
+        }
+        return chat.getUsers().stream().filter(id -> !id.equals(userId)).findFirst().orElseThrow();
     }
 
     Group getGroup(String groupId) {

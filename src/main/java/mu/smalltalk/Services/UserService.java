@@ -9,10 +9,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -45,6 +50,7 @@ public class UserService {
     private final UserRepository userRepository;
     private final MongoTemplate mongoTemplate;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    private final Map<String, String> publicIds = new ConcurrentHashMap<>();
     private final Map<String, Failures> failedLogins = new ConcurrentHashMap<>();
 
     public UserService(UserRepository userRepository, MongoTemplate mongoTemplate) {
@@ -102,6 +108,37 @@ public class UserService {
         }
         failedLogins.remove(key);
         return user.get();
+    }
+
+    /** Gives accounts of the first version a public id. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void addMissingPublicIds() {
+        Query missing = Query.query(Criteria.where("publicId").exists(false));
+        missing.fields().include("_id");
+        for (User user : mongoTemplate.find(missing, User.class)) {
+            mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(user.getEmail()).and("publicId").exists(false)),
+                    new Update().set("publicId", UUID.randomUUID().toString()), User.class);
+        }
+    }
+
+    public String emailOf(String publicId) {
+        return userRepository.findByPublicId(publicId).map(User::getEmail)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+    }
+
+    /** Public ids never change, so they are remembered after the first lookup. */
+    public String publicIdOf(String userId) {
+        return publicIds.computeIfAbsent(userId, id -> getUser(id).getPublicId());
+    }
+
+    /** Finds people by part of their name, or by their exact email. */
+    public List<User> search(String userId, String words) {
+        String clean = words == null ? "" : words.strip();
+        Query query = Query.query(new Criteria().andOperator(Criteria.where("_id").ne(userId),
+                new Criteria().orOperator(Criteria.where("fullName").regex(Pattern.quote(clean), "i"),
+                        Criteria.where("_id").is(clean.toLowerCase(Locale.ROOT)))));
+        query.with(Sort.by("fullName")).limit(30);
+        return mongoTemplate.find(query, User.class);
     }
 
     public User getUser(String userId) {
