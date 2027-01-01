@@ -1,8 +1,8 @@
 import { pictureUrl } from './api'
 
-const COLORS = ['#ffcf4a', '#7cc6fe', '#ff9b85', '#8fd6a8', '#c9a7f5', '#f7a8cf']
+const COLORS = ['#ffc928', '#ff7a3d', '#ff8a9a', '#7fd694', '#c19bf5', '#ff9fcd']
 
-const colorOf = (id: string) => COLORS[[...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7) % COLORS.length]
+export const colorOf = (id: string) => COLORS[[...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7) % COLORS.length]
 
 /**
  * A person is a speech bubble with eyes, like the SmallTalk logo. The eyes are open when the

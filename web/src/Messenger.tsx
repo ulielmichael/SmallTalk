@@ -3,8 +3,9 @@ import { api, ApiError, errorText, type Chat, type LiveEvent, type Me, type Mess
 import { Bubble } from './Bubble'
 import { Composer } from './Composer'
 import { ConfirmDialog, MembersDialog, PeopleDialog, ProfileDialog, SearchDialog } from './Dialogs'
-import { Face, GroupFace } from './Face'
+import { colorOf, Face, GroupFace } from './Face'
 import { useLive } from './live'
+import { stage, type Actor } from './stage'
 import { day, hour } from './time'
 
 const PAGE = 40
@@ -76,9 +77,16 @@ export function Messenger({ me, onProfile, onLogout }: { me: Me; onProfile: () =
       return
     }
     if (event.type === 'NEW_MESSAGE' && event.chatId) stopTyping(event.chatId)
+    if (event.type === 'NEW_MESSAGE' && isOpen && event.userId && event.userId !== me.id) stage.hop(event.userId)
     if (isOpen && ['NEW_MESSAGE', 'MESSAGE_CHANGED', 'READ'].includes(event.type)) loadMessages()
     if (event.type !== 'MESSAGE_CHANGED' && (event.type !== 'READ' || event.userId === me.id)) loadChats()
   }, () => { loadChats(); loadMessages() })
+
+  // The people of the open chat stand in the 3D scene, in the element with data-slot="cast".
+  useEffect(() => { stage.setGate(false) }, [])
+  const cast: Actor[] = chat ? castOf(chat, me, typing[chat.id]) : ['a', 'c'].map((id) => ({ id, color: colorOf(id), state: 'awake' }))
+  const castKey = JSON.stringify(cast)
+  useEffect(() => { stage.setCast(JSON.parse(castKey)) }, [castKey])
 
   const show = (id: string | null) => {
     if (id === chatId) return
@@ -111,8 +119,8 @@ export function Messenger({ me, onProfile, onLogout }: { me: Me; onProfile: () =
       <main>
         {!live.connected && <p className="offline" role="status">החיבור נותק. מתחברים מחדש…</p>}
         {!chat
-          ? <div className="empty"><div><Face id="c" online size={88} /><Face id="a" online size={120} /></div><p>עם מי מדברים?</p></div>
-          : <>
+          ? <div className="empty"><div className="stand" data-slot="cast"><Face id="c" online size={88} /><Face id="a" online size={120} /></div><p>עם מי מדברים?</p></div>
+          : <div className="chat">
               <ChatHeader chat={chat} me={me} typing={typing[chat.id]} showCipher={showCipher} onBack={() => show(null)}
                 onOpen={setOpen} onCipher={() => setShowCipher(!showCipher)}
                 onBlock={() => attempt(() => api.setBlocked(chat.id, !chat.blocked).then(loadChats))}
@@ -124,7 +132,10 @@ export function Messenger({ me, onProfile, onLogout }: { me: Me; onProfile: () =
                 onOlder={() => setLimit(limit + PAGE)}
                 onReply={(message) => { setEditing(null); setReply(message) }}
                 onEdit={(message) => { setReply(null); setEditing(message) }}
-                onReact={(message, emoji) => attempt(() => api.react(message.id, emoji))}
+                onReact={async (message, emoji) => {
+                  const isNew = !message.reactions.some((one) => one.userId === me.id && one.emoji === emoji)
+                  if (await attempt(() => api.react(message.id, emoji)) && isNew) stage.burst(emoji)
+                }}
                 onDelete={(message) => setQuestion({
                   title: 'למחוק את ההודעה?', text: 'היא תימחק אצל כל מי שנמצא בצ׳אט.', action: 'מחיקה',
                   run: () => api.remove(message.id),
@@ -132,13 +143,18 @@ export function Messenger({ me, onProfile, onLogout }: { me: Me; onProfile: () =
               <Composer key={`write-${chat.id}`} reply={reply} editing={editing} onError={setNotice}
                 onCancel={() => { setReply(null); setEditing(null) }}
                 onTyping={() => live.sendTyping(chat.id)}
-                onFile={(file) => attempt(() => api.sendFile(chat.id, file))}
+                onFile={async (file) => {
+                  const done = await attempt(() => api.sendFile(chat.id, file))
+                  if (done) stage.send()
+                  return done
+                }}
                 onText={async (text) => {
                   const done = await attempt(() => editing ? api.edit(editing.id, text) : api.send(chat.id, text, reply?.id ?? null))
+                  if (done && !editing) stage.send()
                   if (done) { setReply(null); setEditing(null) }
                   return done
                 }} />
-            </>}
+            </div>}
       </main>
 
       {notice && <p className="notice" role="alert">{notice}</p>}
@@ -161,6 +177,13 @@ export function Messenger({ me, onProfile, onLogout }: { me: Me; onProfile: () =
 }
 
 const otherOf = (chat: Chat, me: Me) => chat.members.find((person) => person.id !== me.id)
+/** Everyone in the chat but the user, up to six people. */
+function castOf(chat: Chat, me: Me, typing?: string): Actor[] {
+  const others = chat.members.filter((person) => person.id !== me.id)
+  return (others.length ? others : chat.members)
+    .toSorted((a, b) => Number(b.online) - Number(a.online)).slice(0, 6)
+    .map(({ id, online }) => ({ id, color: colorOf(id), state: typing === id ? 'typing' : online ? 'awake' : 'asleep' }))
+}
 const titleOf = (chat: Chat, me: Me) => chat.direct ? otherOf(chat, me)?.name ?? 'משתמש לא ידוע' : chat.name
 
 function ChatFace({ chat, me, typing }: { chat: Chat; me: Me; typing?: string }) {
@@ -200,7 +223,8 @@ function ChatHeader({ chat, me, typing, showCipher, onBack, onOpen, onCipher, on
   return (
     <header className="chat-header">
       <button className="icon back" onClick={onBack} aria-label="חזרה לצ׳אטים">→</button>
-      <ChatFace chat={chat} me={me} typing={typing} />
+      <div className="stand" data-slot="cast"><ChatFace chat={chat} me={me} typing={typing} /></div>
+      <div className="plate">
       <div className="names">
         <h2><bdi>{titleOf(chat, me)}</bdi></h2>
         <small className={typing ? 'typing-text' : ''} aria-live="polite"><bdi>{statusOf(chat, me, typing)}</bdi></small>
@@ -218,6 +242,7 @@ function ChatHeader({ chat, me, typing, showCipher, onBack, onOpen, onCipher, on
           </div>
         )}
       </div>
+      </div>
     </header>
   )
 }
@@ -231,6 +256,17 @@ function MessageList({ page, chat, me, showCipher, onOlder, onReply, onEdit, onD
   const atEnd = useRef(true)
   const before = useRef({ first: '', last: '', height: 0 })
   const messages = page?.messages ?? []
+  // Only messages that arrive while the chat is open inflate. Old ones are simply there.
+  const known = useRef({ ids: new Set<string>(), fresh: new Set<string>(), loaded: false })
+  if (page) {
+    const { ids, fresh } = known.current
+    const lastKnown = messages.findLastIndex((message) => ids.has(message.id))
+    messages.forEach((message, index) => {
+      if (known.current.loaded && index > lastKnown && !ids.has(message.id)) fresh.add(message.id)
+    })
+    messages.forEach((message) => ids.add(message.id))
+    known.current.loaded = true
+  }
 
   // New messages keep the end in view, unless the user is reading older ones. Older messages
   // that are added above must not move what the user is looking at.
@@ -257,7 +293,7 @@ function MessageList({ page, chat, me, showCipher, onOlder, onReply, onEdit, onD
         const previous = messages[index - 1]
         const newDay = day(previous?.time ?? null) !== day(message.time)
         return (
-          <div key={message.id} className="line">
+          <div key={message.id} className={known.current.fresh.has(message.id) ? 'line fresh' : 'line'}>
             {newDay && <p className="day">{day(message.time)}</p>}
             <Bubble message={message} chat={chat} me={me} readTimes={page!.readTimes} showCipher={showCipher}
               first={newDay || previous?.senderId !== message.senderId}

@@ -1,12 +1,19 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, errorText, type Me } from './api'
-import { Face } from './Face'
+import { colorOf, Face } from './Face'
+import { stage } from './stage'
 
 export function Login({ onLogin }: { onLogin: (me: Me) => void }) {
   const [isNew, setIsNew] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [typing, setTyping] = useState(false)
+  const [field, setField] = useState('')
+
+  useEffect(() => { stage.setGate(true) }, [])
+  // The balloons close their eyes while a password is typed.
+  useEffect(() => {
+    stage.setCast(['a', 'c', 'e'].map((id) => ({ id, color: colorOf(id), state: 'awake', shy: field === 'password' })))
+  }, [field])
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -27,12 +34,13 @@ export function Login({ onLogin }: { onLogin: (me: Me) => void }) {
   return (
     <main className="login">
       <div className="login-talk">
-        <Face id="c" size={112} online typing={typing} />
-        <Face id="a" size={168} online typing={typing} />
-        <h1>SmallTalk</h1>
+        <h1 data-slot="title"><span>SmallTalk</span></h1>
         <p>שיחות קטנות, עם האנשים שלך</p>
+        <div className="login-cast" data-slot="cast">
+          {['a', 'c', 'e'].map((id) => <Face key={id} id={id} size={110} online={field !== 'password'} />)}
+        </div>
       </div>
-      <form onSubmit={submit} onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}>
+      <form onSubmit={submit} onFocus={(event) => setField((event.target as HTMLElement).getAttribute('name') ?? '')} onBlur={() => setField('')}>
         <h2>{isNew ? 'חשבון חדש' : 'כניסה'}</h2>
         {isNew && <label>שם מלא<input name="name" autoComplete="name" maxLength={60} required /></label>}
         <label>אימייל<input name="email" type="email" dir="ltr" autoComplete="email" required /></label>

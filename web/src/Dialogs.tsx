@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, errorText, type Chat, type Device, type Me, type Message, type Person } from './api'
+import { chooseSky, SKY_CHOICES, skyChoice } from './sky'
 import { Face } from './Face'
 import { dayAndTime } from './time'
 
@@ -126,6 +127,7 @@ export function ProfileDialog({ me, onChange, onClose, onLogout }: {
   const [bio, setBio] = useState(me.bio)
   const [current, setCurrent] = useState('')
   const [replacement, setReplacement] = useState('')
+  const [sky, setSky] = useState(skyChoice)
   const [devices, setDevices] = useState<Device[]>([])
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null)
   const loadDevices = () => api.devices().then(setDevices, () => undefined)
@@ -159,6 +161,14 @@ export function ProfileDialog({ me, onChange, onClose, onLogout }: {
         <label>כמה מילים עליי<textarea value={bio} maxLength={200} rows={2} onChange={(e) => setBio(e.target.value)} /></label>
         <button className="primary">שמירת הפרופיל</button>
       </form>
+      <fieldset className="skies">
+        <legend>השמיים שלי</legend>
+        {SKY_CHOICES.map(([name, text]) => (
+          <label key={name} data-choice={name}>
+            <input type="radio" name="sky" checked={sky === name} onChange={() => { setSky(name); chooseSky(name) }} />{text}
+          </label>
+        ))}
+      </fieldset>
       <details>
         <summary>החלפת סיסמה</summary>
         <form onSubmit={(e) => {

@@ -1,11 +1,12 @@
 import '@fontsource-variable/assistant/index.css'
-import '@fontsource/karantina/hebrew-700.css'
-import '@fontsource/karantina/latin-700.css'
+import '@fontsource-variable/fredoka/wght.css'
 import { StrictMode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, ApiError, type Me } from './api'
 import { Login } from './Login'
 import { Messenger } from './Messenger'
+import { applySky } from './sky'
+import { openWorld } from './stage'
 import './style.css'
 
 function App() {
@@ -36,4 +37,7 @@ function App() {
   return <Messenger key={me.id} me={me} onProfile={load} onLogout={() => api.logout().finally(() => setMe(null))} />
 }
 
+applySky()
+setInterval(applySky, 60_000)
+openWorld()
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
