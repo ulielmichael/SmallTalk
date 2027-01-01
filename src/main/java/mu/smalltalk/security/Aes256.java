@@ -137,7 +137,7 @@ public class Aes256 {
         while (i < Nb * (Nr + 1)) {
             temp = w[i - 1];
             if (i % Nk == 0) {
-                temp = subWord(rotWord(temp)) ^ RCON[i / Nk - 1];
+                temp = subWord(rotWord(temp)) ^ (RCON[i / Nk - 1] << 24);
             } else if (Nk > 6 && i % Nk == 4) {
                 temp = subWord(temp);
             }

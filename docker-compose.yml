@@ -1,0 +1,35 @@
+# Database only, for development:  docker compose up -d mongo
+# The whole system:                docker compose up -d --build
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ping: 1}).ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/smalltalk
+      SMALLTALK_ENCRYPTION_KEY: ${SMALLTALK_ENCRYPTION_KEY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      FORWARD_HEADERS: ${FORWARD_HEADERS:-none}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - app-data:/data      # holds the encryption key: back it up
+
+volumes:
+  mongo-data:
+  app-data:

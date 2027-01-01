@@ -1,237 +1,68 @@
 package mu.smalltalk.Services;
 
-import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
-import com.vaadin.flow.component.UI;
-import com.vaadin.flow.component.UIDetachedException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
 import com.vaadin.flow.shared.Registration;
 
-
+/** Delivers chat events to the open chat pages of the members of a chat, and only to them. */
+@Component
 public class GlobalMessageBroadcaster {
-    private static final List<BroadcastListener> listeners = new CopyOnWriteArrayList<>();
-    
-    /**
-     * Interface for message consumers that can receive group-specific messages
-     */
-    public interface GroupMessageConsumer {
-        void accept(String message, String groupId);
-        // Add method to get sender ID if needed
-        default String getSenderId() { return null; }
-    }
-    
-    private static class BroadcastListener {
-        final UI ui;
-        final GroupMessageConsumer consumer;
-        final String senderId; // Add sender ID to listener
-        
-        BroadcastListener(UI ui, GroupMessageConsumer consumer) {
-            this.ui = ui;
-            this.consumer = consumer;
-            this.senderId = consumer.getSenderId();
-        }
-    }
-    
-    /**
-     * Register a UI and message consumer to receive broadcasts
-     * @param ui The UI instance to register
-     * @param messageConsumer Consumer that processes received messages with their group ID
-     * @return Registration object that can be used to unregister
-     */
-    public static synchronized Registration register(UI ui, GroupMessageConsumer messageConsumer) {
-        if (ui == null || messageConsumer == null) {
-            // System.err.println("Cannot register null UI or consumer");
-            return null;
-        }
-        
-        // System.out.println("Registering UI: " + ui.getUIId() + " for broadcasts");
-        BroadcastListener listener = new BroadcastListener(ui, messageConsumer);
+
+    public enum EventType { NEW_MESSAGE, MESSAGE_CHANGED, READ, TYPING, CHATS_CHANGED, PRESENCE }
+
+    /** @param userId who caused the event, or null when it does not matter */
+    public record ChatEvent(EventType type, String chatId, String messageId, String userId) { }
+
+    private record Listener(String userId, Consumer<ChatEvent> consumer) { }
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalMessageBroadcaster.class);
+
+    private final List<Listener> listeners = new CopyOnWriteArrayList<>();
+
+    public Registration register(String userId, Consumer<ChatEvent> consumer) {
+        Listener listener = new Listener(userId, consumer);
+        boolean cameOnline = !isOnline(userId);
         listeners.add(listener);
-        
+        if (cameOnline) {
+            presenceChanged();
+        }
         return () -> {
-            // System.out.println("Removing UI: " + ui.getUIId() + " from broadcasts");
-            listeners.remove(listener);
+            if (listeners.remove(listener) && !isOnline(userId)) {
+                presenceChanged();
+            }
         };
     }
-    
-    /**
-     * Broadcast a message to all registered listeners in a specific group
-     * @param message The message to broadcast
-     * @param groupId The ID of the group to broadcast to
-     */
-    public static synchronized void broadcastToGroup(String message, String groupId) {
-        if (groupId == null) {
-            // System.err.println("Cannot broadcast to null group ID");
-            return;
-        }
-        
-        // Store message in group-specific persistent storage        
-        // System.out.println("Broadcasting message to group " + groupId + ": " + message);
-        // System.out.println("Active listeners: " + listeners.size());
-        
-        List<BroadcastListener> toRemove = new ArrayList<>();
-        
-        for (BroadcastListener listener : listeners) {
-            UI ui = listener.ui;
-            GroupMessageConsumer consumer = listener.consumer;
-            
-            if (ui != null && ui.isAttached()) {
-                try {
-                    // System.out.println("Sending to UI: " + ui.getUIId());
-                    ui.access(() -> {
-                        try {
-                             ui.getPage().executeJs(
-                        "localStorage.setItem('chat-update-trigger', Date.now().toString());"
-                    );
-                            consumer.accept(message, groupId);
-                            ui.push();
-                        } catch (Exception e) {
-                            // System.err.println("Error delivering message to UI " + ui.getUIId() + ": " + e.getMessage());
-                        }
-                    });
-                    
-                   
-                } catch (UIDetachedException e) {
-                    // System.out.println("UI " + ui.getUIId() + " detached, marking for removal");
-                    toRemove.add(listener);
-                }
-            } else {
-                // System.out.println("UI detached or null, marking for removal");
-                toRemove.add(listener);
+
+    public void broadcast(ChatEvent event, Collection<String> userIds) {
+        for (Listener listener : listeners) {
+            if (userIds.contains(listener.userId())) {
+                deliver(listener, event);
             }
-        }
-        
-        if (!toRemove.isEmpty()) {
-            listeners.removeAll(toRemove);
-            // System.out.println("Removed " + toRemove.size() + " detached listeners. Remaining: " + listeners.size());
         }
     }
-    
-    /**
-     * Broadcast a message to all registered listeners in a specific group, excluding the sender
-     * @param message The message to broadcast
-     * @param groupId The ID of the group to broadcast to
-     * @param excludeSenderId The sender ID to exclude from broadcast
-     */
-    public static synchronized void broadcastToGroupExcludingSender(String message, String groupId, String excludeSenderId) {
-        if (groupId == null) {
-            // System.err.println("Cannot broadcast to null group ID");
-            return;
-        }
-        
-        // Store message in group-specific persistent storage        
-        // System.out.println("Broadcasting message to group " + groupId + " excluding sender " + excludeSenderId + ": " + message);
-        // System.out.println("Active listeners: " + listeners.size());
-        
-        List<BroadcastListener> toRemove = new ArrayList<>();
-        
-        for (BroadcastListener listener : listeners) {
-            UI ui = listener.ui;
-            GroupMessageConsumer consumer = listener.consumer;
-            String listenerSenderId = listener.senderId;
-            
-            // Skip if this listener belongs to the sender we want to exclude
-            if (excludeSenderId != null && excludeSenderId.equals(listenerSenderId)) {
-                // System.out.println("Skipping sender UI: " + ui.getUIId());
-                continue;
-            }
-            
-            if (ui != null && ui.isAttached()) {
-                try {
-                    // System.out.println("Sending to UI: " + ui.getUIId());
-                    ui.access(() -> {
-                        try {
-                             ui.getPage().executeJs(
-                        "localStorage.setItem('chat-update-trigger', Date.now().toString());"
-                    );
-                            consumer.accept(message, groupId);
-                            ui.push();
-                        } catch (Exception e) {
-                            // System.err.println("Error delivering message to UI " + ui.getUIId() + ": " + e.getMessage());
-                        }
-                    });
-                    
-                   
-                } catch (UIDetachedException e) {
-                    // System.out.println("UI " + ui.getUIId() + " detached, marking for removal");
-                    toRemove.add(listener);
-                }
-            } else {
-                // System.out.println("UI detached or null, marking for removal");
-                toRemove.add(listener);
-            }
-        }
-        
-        if (!toRemove.isEmpty()) {
-            listeners.removeAll(toRemove);
-            // System.out.println("Removed " + toRemove.size() + " detached listeners. Remaining: " + listeners.size());
-        }
+
+    public boolean isOnline(String userId) {
+        return listeners.stream().anyMatch(listener -> listener.userId().equals(userId));
     }
-    
-    /**
-     * Broadcast a message to all registered listeners
-     * This method is kept for backward compatibility
-     * @param message The message to broadcast
-     */
-    public static synchronized void broadcast(String message) {
-        // Store message in persistent storage
-        
-        // System.out.println("Broadcasting global message: " + message);
-        // System.out.println("Active listeners: " + listeners.size());
-        
-        List<BroadcastListener> toRemove = new ArrayList<>();
-        
-        for (BroadcastListener listener : listeners) {
-            UI ui = listener.ui;
-            GroupMessageConsumer consumer = listener.consumer;
-            
-            if (ui != null && ui.isAttached()) {
-                try {
-                    // System.out.println("Sending to UI: " + ui.getUIId());
-                    ui.access(() -> {
-                        try {
-                             ui.getPage().executeJs(
-                        "localStorage.setItem('chat-update-trigger', Date.now().toString());"
-                    );
-                            // Pass null as groupId for global messages
-                            consumer.accept(message, null);
-                            ui.push();
-                        } catch (Exception e) {
-                            // System.err.println("Error delivering message to UI " + ui.getUIId() + ": " + e.getMessage());
-                        }
-                    });
-                    
-                   
-                } catch (UIDetachedException e) {
-                    // System.out.println("UI " + ui.getUIId() + " detached, marking for removal");
-                    toRemove.add(listener);
-                }
-            } else {
-                // System.out.println("UI detached or null, marking for removal");
-                toRemove.add(listener);
-            }
-        }
-        
-        if (!toRemove.isEmpty()) {
-            listeners.removeAll(toRemove);
-            // System.out.println("Removed " + toRemove.size() + " detached listeners. Remaining: " + listeners.size());
-        }
+
+    private void presenceChanged() {
+        ChatEvent event = new ChatEvent(EventType.PRESENCE, null, null, null);
+        listeners.forEach(listener -> deliver(listener, event));
     }
-    
-    /**
-     * Check if a UI is currently registered
-     * @param ui The UI to check
-     * @return true if registered, false otherwise
-     */
-    public static synchronized boolean isRegistered(UI ui) {
-        if (ui == null) return false;
-        
-        for (BroadcastListener listener : listeners) {
-            if (listener.ui.equals(ui)) {
-                return true;
-            }
+
+    private void deliver(Listener listener, ChatEvent event) {
+        try {
+            listener.consumer().accept(event);
+        } catch (RuntimeException e) {
+            // One closed page must not stop delivery to the others.
+            log.debug("Could not deliver {} to a page", event.type(), e);
         }
-        return false;
     }
 }

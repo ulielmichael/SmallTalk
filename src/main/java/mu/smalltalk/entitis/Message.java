@@ -1,115 +1,88 @@
 package mu.smalltalk.entitis;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.mapping.Document;
 
-
+/**
+ * A stored message. When {@code encryptionVersion} is 1, textContent, mediaContent and
+ * fileName hold AES-256-GCM ciphertext. Version 0 marks messages written by the first
+ * version of the application, which were stored as plain HTML.
+ */
 @Document(collection = "Messages")
-public class Message 
-{
+@CompoundIndex(name = "chat_time", def = "{'chatId': 1, 'time': -1}")
+public class Message {
+
+    @Id
+    private String id;
     private String senderID;
     private String receiverID;
     private byte[] textContent;
-    private byte[] mediaContent;            // image/sound encrypted file bytes 
-    private String mediaContentType;        // IMAGE/SOUND
+    private byte[] mediaContent;
+    private byte[] fileName;
+    private String mediaContentType;        // IMAGE/SOUND/FILE
+    private String mimeType;
     private String chatId;
     private LocalDateTime time;
+    private int encryptionVersion;
+    private boolean deleted;
+    private LocalDateTime editedAt;
+    private String replyToId;
+    private List<Reaction> reactions = new ArrayList<>();
 
-    
+    public Message() { }
 
-    public Message() {}
-
-    // public Message(String sender, String receiver, byte[] textContent, String chatId) 
-    // {
-    //     this.senderID = sender;
-    //     this.receiverID = receiver;
-    //     this.textContent = textContent;
-    //     this.chatId = chatId;
-    //     this.time = LocalDateTime.now();
-    // }
-
-    /**
-     * 
-     * @param sender
-     * @param receiver
-     * @param textContent
-     * @param mediaContent
-     * @param mediaContentType
-     * @param chatId
-     */
-    public Message(String sender, String receiver, byte[] textContent, byte[] mediaContent, String mediaContentType, String chatId) 
-    {
-        this.senderID = sender;
-        this.receiverID = receiver;
-        this.textContent = textContent;
-        this.mediaContent = mediaContent;
-        this.mediaContentType = mediaContentType;
+    public Message(String senderID, String chatId) {
+        this.senderID = senderID;
+        this.receiverID = chatId;
         this.chatId = chatId;
         this.time = LocalDateTime.now();
     }
- 
 
-    public String getSenderID() {
-        return senderID;
-    }
+    public String getId() { return id; }
+    public void setId(String id) { this.id = id; }
 
-    public String getReceiverID() {
-        return receiverID;
-    }
-   
-    public String getChatId() {
-        return chatId;
-    }
+    public String getSenderID() { return senderID; }
+    public void setSenderID(String senderID) { this.senderID = senderID; }
 
-    public LocalDateTime getTimestamp() {
-        return time;
-    }
+    public String getReceiverID() { return receiverID; }
+    public void setReceiverID(String receiverID) { this.receiverID = receiverID; }
 
-    public void setSenderID(String sender) {
-        this.senderID = sender;
-    }
+    public byte[] getTextContent() { return textContent; }
+    public void setTextContent(byte[] textContent) { this.textContent = textContent; }
 
-    public void setReceiverID(String receiver) {
-        this.receiverID = receiver;
-    }
+    public byte[] getMediaContent() { return mediaContent; }
+    public void setMediaContent(byte[] mediaContent) { this.mediaContent = mediaContent; }
 
-    public void setChatId(String chatId) {
-        this.chatId = chatId;
-    }
+    public byte[] getFileName() { return fileName; }
+    public void setFileName(byte[] fileName) { this.fileName = fileName; }
 
-    public LocalDateTime getTime() {
-        return time;
-    }
+    public String getMediaContentType() { return mediaContentType; }
+    public void setMediaContentType(String mediaContentType) { this.mediaContentType = mediaContentType; }
 
-    public void setTime(LocalDateTime time) {
-        this.time = time;
-    }
+    public String getMimeType() { return mimeType; }
+    public void setMimeType(String mimeType) { this.mimeType = mimeType; }
 
-    public byte[] getTextContent() {
-        return textContent;
-    }
+    public String getChatId() { return chatId; }
+    public void setChatId(String chatId) { this.chatId = chatId; }
 
-    public void setTextContent(byte[] textContent) {
-        this.textContent = textContent;
-    }
+    public LocalDateTime getTime() { return time; }
+    public void setTime(LocalDateTime time) { this.time = time; }
 
-    public byte[] getMediaContent() {
-        return mediaContent;
-    }
+    public int getEncryptionVersion() { return encryptionVersion; }
+    public void setEncryptionVersion(int encryptionVersion) { this.encryptionVersion = encryptionVersion; }
 
-    public void setMediaContent(byte[] mediaContent) {
-        this.mediaContent = mediaContent;
-    }
+    public LocalDateTime getEditedAt() { return editedAt; }
 
-    public String getMediaContentType() {
-        return mediaContentType;
-    }
+    public String getReplyToId() { return replyToId; }
+    public void setReplyToId(String replyToId) { this.replyToId = replyToId; }
 
-    public void setMediaContentType(String mediaContentType) {
-        this.mediaContentType = mediaContentType;
-    }
+    public List<Reaction> getReactions() { return reactions == null ? List.of() : reactions; }
 
-    
-
+    public boolean isDeleted() { return deleted; }
+    public void setDeleted(boolean deleted) { this.deleted = deleted; }
 }

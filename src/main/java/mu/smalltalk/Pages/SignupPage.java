@@ -1,5 +1,6 @@
 package mu.smalltalk.Pages;
 
+import com.vaadin.flow.component.Key;
 import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.dependency.CssImport;
 import com.vaadin.flow.component.button.Button;
@@ -18,7 +19,6 @@ import com.vaadin.flow.router.RouterLink;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import mu.smalltalk.Services.UserService;
-import mu.smalltalk.entitis.User;
 
 
 @CssImport("./styles/shared-styles.css")
@@ -40,7 +40,7 @@ public class SignupPage extends VerticalLayout {
         getStyle().set("background-color", "#f5f7fa");
         
         // Add navigation bar (same as in HomePage)
-        HorizontalLayout navbar = createNavigationBar();
+        NavBar navbar = new NavBar("signup");
         
         // Create the two-column layout
         HorizontalLayout mainLayout = new HorizontalLayout();
@@ -64,85 +64,8 @@ public class SignupPage extends VerticalLayout {
         add(navbar, mainLayout);
     }
     
-    // Navigation bar method copied from HomePage
-    private HorizontalLayout createNavigationBar() {
-        HorizontalLayout navbar = new HorizontalLayout();
-        navbar.setWidthFull();
-        navbar.setHeight("64px");
-        navbar.setJustifyContentMode(JustifyContentMode.BETWEEN);
-        navbar.setAlignItems(Alignment.CENTER);
-        navbar.getStyle()
-            .set("background-color", "#ffffff")
-            .set("padding", "0 24px")
-            .set("box-shadow", "0 2px 4px rgba(0, 0, 0, 0.1)")
-            .set("position", "sticky")
-            .set("top", "0")
-            .set("z-index", "1000");
-        
-        // Logo with text - create horizontal container for logo and text
-        HorizontalLayout logoContainer = new HorizontalLayout();
-        logoContainer.setAlignItems(Alignment.CENTER);
-        logoContainer.setSpacing(true);
-        logoContainer.getStyle().set("cursor", "pointer");
-        
-        // Logo image
-        Image logo = new Image("images/live-chat.png", "SmallTalk");
-        logo.setHeight("40px");
-        logo.setWidth("auto");
-        
-        // Logo text
-        H3 logoText = new H3("SmallTalk");
-        logoText.getStyle()
-            .set("margin", "0")
-            .set("color", "#2a5885")
-            .set("font-weight", "bold")
-            .set("font-size", "22px");
-        
-        // Add logo and text to the container
-        logoContainer.add(logo, logoText);
-        
-        // Add click listener to navigate to home page
-        logoContainer.addClickListener(e -> logoContainer.getUI().ifPresent(ui -> ui.navigate("")));
-        
-        // Navigation links
-        HorizontalLayout navLinks = new HorizontalLayout();
-        navLinks.setSpacing(true);
-        
-        Anchor homeLink = new Anchor("", "Home");
-        Anchor chatLink = new Anchor("chat", "Chat");
-        Anchor loginLink = new Anchor("login", "Login");
-        Anchor signupLink = new Anchor("signup", "Signup");
-        signupLink.getStyle().set("font-weight", "bold"); // Bold to indicate current page
-        Anchor featuresLink = new Anchor("#features", "Features");
-        Anchor securityLink = new Anchor("#security", "Security");
-        Anchor techLink = new Anchor("#technology", "Technology");
-        Anchor aboutLink = new Anchor("#about", "About");
-        
-        navLinks.add(homeLink, featuresLink, securityLink, techLink, aboutLink, chatLink, loginLink,  signupLink);
-        
-        // Style all links
-        for (int i = 0; i < navLinks.getComponentCount(); i++) {
-            com.vaadin.flow.component.Component component = navLinks.getComponentAt(i);
-            if (component instanceof Anchor) {
-                ((Anchor) component).getStyle()
-                    .set("color", "#444")
-                    .set("text-decoration", "none")
-                    .set("margin", "0 12px")
-                    .set("padding", "6px 12px")
-                    .set("border-radius", "4px")
-                    .set("transition", "background-color 0.3s");
-            }
-        }
-        
-        // Add logo container and navigation menu to the navbar
-        navbar.add(logoContainer, navLinks);
-        return navbar;
-    }
-    
-    // Rest of your existing methods remain unchanged
+
     private VerticalLayout createSignupFormColumn() {
-        // Existing code...
-        /* Your existing createSignupFormColumn method remains unchanged */
         VerticalLayout column = new VerticalLayout();
         column.addClassName("signup-form-column");
         column.setJustifyContentMode(JustifyContentMode.CENTER);
@@ -246,25 +169,7 @@ public class SignupPage extends VerticalLayout {
         passwordField.setPlaceholder("••••••••");
         passwordField.setPrefixComponent(VaadinIcon.LOCK.create());
         
-        // Show password button
-        Button showPasswordButton = new Button(new Icon(VaadinIcon.EYE));
-        showPasswordButton.getStyle()
-            .set("background", "none")
-            .set("border", "none")
-            .set("cursor", "pointer")
-            .set("color", "rgba(0, 0, 0, 0.4)");
-        
-        showPasswordButton.addClickListener(e -> {
-            if (passwordField.getElement().getProperty("type").equals("password")) {
-                passwordField.getElement().setProperty("type", "text");
-                showPasswordButton.setIcon(new Icon(VaadinIcon.EYE_SLASH));
-            } else {
-                passwordField.getElement().setProperty("type", "password");
-                showPasswordButton.setIcon(new Icon(VaadinIcon.EYE));
-            }
-        });
-        
-        passwordField.setSuffixComponent(showPasswordButton);
+        passwordField.setHelperText("At least " + UserService.MIN_PASSWORD_LENGTH + " characters");
         passwordFieldWrapper.add(passwordLabel, passwordField);
         
         // Signup button
@@ -276,6 +181,7 @@ public class SignupPage extends VerticalLayout {
             .set("font-weight", "500")
             .set("cursor", "pointer");
         signupButton.setWidthFull();
+        signupButton.addClickShortcut(Key.ENTER);
         signupButton.setHeight("48px");
         
         // Add improved signup button click handler with better debugging
@@ -285,9 +191,6 @@ public class SignupPage extends VerticalLayout {
                 String email = emailField.getValue();
                 String password = passwordField.getValue();
                 
-                // Debug logging - step 1
-                // System.out.println("Attempting registration with values: Name=" + fullName + ", Email=" + email);
-                
                 // Validate inputs
                 if (fullName.isEmpty() || email.isEmpty() || password.isEmpty()) {
                     Notification.show("Please fill in all fields", 3000, Notification.Position.TOP_CENTER)
@@ -295,14 +198,8 @@ public class SignupPage extends VerticalLayout {
                     return;
                 }
                 
-                // Debug logging - step 2
-                // System.out.println("Input validation passed, calling userService.registerUser()");
-                
                 // Call the service to register the user
-                User registeredUser = userService.registerUser(fullName, email, password);
-                
-                // Debug logging - step 3
-                // System.out.println("User registered successfully: " + registeredUser);
+                userService.registerUser(fullName, email, password);
                 
                 // Show success notification
                 Notification.show("Account created successfully!", 3000, Notification.Position.TOP_CENTER)
@@ -310,14 +207,8 @@ public class SignupPage extends VerticalLayout {
                     
                 // Redirect to login page
                 UI.getCurrent().navigate("/login");
-            } catch (Exception e) {
-                // Enhanced error logging
-                // System.err.println("Registration failed with exception: " + e.getClass().getName());
-                // System.err.println("Error message: " + e.getMessage());
-                e.printStackTrace();
-                
-                // Show error notification
-                Notification.show("Registration failed: " + e.getMessage(), 3000, Notification.Position.TOP_CENTER)
+            } catch (IllegalArgumentException e) {
+                Notification.show(e.getMessage(), 3000, Notification.Position.TOP_CENTER)
                     .addThemeVariants(NotificationVariant.LUMO_ERROR);
             }
         });
@@ -349,8 +240,6 @@ public class SignupPage extends VerticalLayout {
     }
     
     private VerticalLayout createImageColumn() {
-        // Existing code...
-        /* Your existing createImageColumn method remains unchanged */
         VerticalLayout column = new VerticalLayout();
         column.addClassName("image-column");
         column.setJustifyContentMode(JustifyContentMode.CENTER);

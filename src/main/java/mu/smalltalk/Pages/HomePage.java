@@ -1,18 +1,13 @@
 package mu.smalltalk.Pages;
 
-import com.vaadin.flow.component.DetachEvent;
-import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.dependency.CssImport;
 import com.vaadin.flow.component.html.*;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.router.Route;
-import org.springframework.beans.factory.annotation.Autowired;
 import mu.smalltalk.Services.QuoteService;
 
-import java.util.Timer;
-import java.util.TimerTask;
 import java.util.List;
 import java.util.Arrays;
 import java.util.Random;
@@ -21,11 +16,9 @@ import java.util.Random;
 @Route("/")
 public class HomePage extends VerticalLayout {
     
-    @Autowired
-    private QuoteService quoteService;
+    private final QuoteService quoteService;
     
     private Div quoteContainer;
-    private Timer quoteTimer;
     private Random random = new Random();
     
     // רשימת משפטי חיזוק בעברית
@@ -47,17 +40,19 @@ public class HomePage extends VerticalLayout {
         "הדרך הטובה ביותר לחזות את העתיד היא ליצור אותו! 🔮"
     );
     
-    public HomePage() {
+    public HomePage(QuoteService quoteService) {
+        this.quoteService = quoteService;
+
         // Set basic page properties
         addClassName("home-page");
         setSpacing(false);
         setMargin(false);
-        setPadding(true);
+        setPadding(false);
         setSizeFull();
         getStyle().set("background-color", "#f5f7fa");
         
         // Navigation bar
-        HorizontalLayout navbar = createNavigationBar();
+        NavBar navbar = new NavBar("");
         
         // Hero section
         Div heroSection = createHeroSection();
@@ -77,91 +72,8 @@ public class HomePage extends VerticalLayout {
         // Add all components to the main layout
         add(navbar, heroSection, featuresSection, securitySection, technologySection, footer);
         
-        // הגדרת טיימר לעדכון משפט כל 10 דקות
-        setupAutoRefresh();
     }
-    
-    private HorizontalLayout createNavigationBar() {
-        HorizontalLayout navbar = new HorizontalLayout();
-        navbar.setWidthFull();
-        navbar.setHeight("80px");
-        navbar.setJustifyContentMode(JustifyContentMode.BETWEEN);
-        navbar.setAlignItems(Alignment.CENTER);
-        navbar.getStyle()
-            .set("background-color", "#ffffff")
-            .set("padding", "0 24px")
-            .set("box-shadow", "0 2px 4px rgba(0, 0, 0, 0.1)")
-            .set("position", "sticky")
-            .set("top", "0")
-            .set("z-index", "1000");
-        
-        // חלק שמאל - לוגו
-        HorizontalLayout leftSection = new HorizontalLayout();
-        leftSection.setAlignItems(Alignment.CENTER);
-        leftSection.setSpacing(true);
-        
-        // לוגו עם טקסט
-        HorizontalLayout logoContainer = new HorizontalLayout();
-        logoContainer.setAlignItems(Alignment.CENTER);
-        logoContainer.setSpacing(true);
-        logoContainer.getStyle().set("cursor", "pointer");
-        
-        // תמונת הלוגו
-        Image logo = new Image("images/live-chat.png", "SmallTalk");
-        logo.setHeight("40px");
-        logo.setWidth("auto");
-        
-        // טקסט הלוגו
-        H3 logoText = new H3("SmallTalk");
-        logoText.getStyle()
-            .set("margin", "0")
-            .set("color", "#2a5885")
-            .set("font-weight", "bold")
-            .set("font-size", "22px");
-        
-        logoContainer.add(logo, logoText);
-        logoContainer.addClickListener(e -> logoContainer.getUI().ifPresent(ui -> ui.navigate("")));
-        
-        leftSection.add(logoContainer);
-        
-        // חלק ימין - תפריט ניווט
-        HorizontalLayout navLinks = new HorizontalLayout();
-        navLinks.setSpacing(true);
-        navLinks.setAlignItems(Alignment.CENTER);
-        
-        Anchor homeLink = new Anchor("#", "Home");
-        homeLink.getStyle().set("font-weight", "bold");
 
-        Anchor chatlink = new Anchor("chat", "Chat");
-        Anchor loginLink = new Anchor("login", "Login");
-        Anchor signupLink = new Anchor("signup", "Signup");
-        Anchor featuresLink = new Anchor("#features", "Features");
-        Anchor securityLink = new Anchor("#security", "Security");
-        Anchor techLink = new Anchor("#technology", "Technology");
-        Anchor aboutLink = new Anchor("#about", "About");
-        
-        navLinks.add(homeLink, featuresLink, securityLink, techLink, aboutLink, chatlink, loginLink, signupLink);
-        
-        // Style all links
-        for (int i = 0; i < navLinks.getComponentCount(); i++) {
-            com.vaadin.flow.component.Component component = navLinks.getComponentAt(i);
-            if (component instanceof Anchor) {
-                ((Anchor) component).getStyle()
-                    .set("color", "#444")
-                    .set("text-decoration", "none")
-                    .set("margin", "0 8px")
-                    .set("padding", "6px 12px")
-                    .set("border-radius", "4px")
-                    .set("transition", "background-color 0.3s")
-                    .set("white-space", "nowrap");
-            }
-        }
-        
-        navbar.add(leftSection, navLinks);
-        
-        return navbar;
-    }
-    
     private Div createHeroSection() {
         Div heroSection = new Div();
         heroSection.setWidthFull();
@@ -185,13 +97,13 @@ public class HomePage extends VerticalLayout {
             .set("margin", "20px auto")
             .set("display", "block");
         
-        H3 subtitle = new H3("Secure End-to-End Encrypted Communication Platform");
+        H3 subtitle = new H3("Private messaging with encrypted storage");
         subtitle.getStyle()
             .set("font-weight", "400")
             .set("margin-top", "16px")
             .set("margin-bottom", "32px");
         
-        Paragraph description = new Paragraph("SmallTalk provides a comprehensive solution for the growing need for privacy and data security through an End-to-End encryption mechanism. Designed for private and group conversations, encrypted file sharing in real-time, ensuring complete protection of user data.");
+        Paragraph description = new Paragraph("Private chats, groups and file sharing in real time. Every message and file is encrypted before it is saved, so a leaked database does not reveal your conversations.");
         description.getStyle()
             .set("max-width", "800px")
             .set("margin", "0 auto 32px")
@@ -224,9 +136,9 @@ public class HomePage extends VerticalLayout {
             .set("border", "1px solid rgba(255, 255, 255, 0.2)")
             .set("box-shadow", "0 4px 6px rgba(0, 0, 0, 0.1)");
         
-        // טעינת משפט ראשוני
-        loadNewQuote();
-        
+        // המשפט הראשון מגיע מהרשימה המקומית, כדי שהדף לא ימתין לשירות חיצוני
+        updateQuoteDisplay(getRandomLocalQuote());
+
         // כפתור רענון מעוצב
         Button refreshButton = new Button("🔄 משפט חדש");
         refreshButton.getStyle()
@@ -242,19 +154,7 @@ public class HomePage extends VerticalLayout {
             .set("backdrop-filter", "blur(5px)");
         
         refreshButton.addClickListener(e -> {
-            // אפקט חזותי של טעינה
-            refreshButton.setText("⏳ טוען...");
             loadNewQuote();
-            // החזרת הטקסט אחרי זמן קצר
-            getUI().ifPresent(ui -> {
-                Timer timer = new Timer();
-                timer.schedule(new TimerTask() {
-                    @Override
-                    public void run() {
-                        ui.access(() -> refreshButton.setText("🔄 משפט חדש"));
-                    }
-                }, 500);
-            });
         });
         
         heroSection.add(title, logoImage, subtitle, description, ctaButton, quoteContainer, refreshButton);
@@ -281,9 +181,9 @@ public class HomePage extends VerticalLayout {
         featuresContainer.setSpacing(true);
         featuresContainer.setPadding(true);
         
-        Div feature1 = createFeatureBox("Private Messaging", "Secure private and group conversations with full end-to-end encryption.");
-        Div feature2 = createFeatureBox("Encrypted File Sharing", "Share files with real-time encryption, ensuring data protection at all times.");
-        Div feature3 = createFeatureBox("Identity Verification", "Advanced authentication mechanisms to verify sender and recipient identities.");
+        Div feature1 = createFeatureBox("Private Messaging", "Private chats and groups, with replies, reactions, editing and read receipts.");
+        Div feature2 = createFeatureBox("Encrypted File Sharing", "Share pictures, audio and any other file. Files are encrypted before they are saved.");
+        Div feature3 = createFeatureBox("Protected Accounts", "Passwords are stored as BCrypt hashes, repeated wrong logins are slowed down, and you can block users.");
         Div feature4 = createFeatureBox("Real-time Sync", "Messages and notifications update in real-time using WebSocket technology.");
         
         featuresContainer.add(feature1, feature2, feature3, feature4);
@@ -325,14 +225,14 @@ public class HomePage extends VerticalLayout {
         
         Div algoDetails = new Div();
         
-        H4 ecdhTitle = new H4("ECDH Key Exchange");
-        Paragraph ecdhDesc = new Paragraph("Elliptic Curve Diffie-Hellman protocol for secure key exchange between users without requiring prior contact or shared secrets.");
+        H4 ecdhTitle = new H4("A Key for Every Chat");
+        Paragraph ecdhDesc = new Paragraph("Each chat has its own encryption key, derived from a master key that is kept outside the database.");
         
         H4 aesTitle = new H4("AES-256 Encryption");
-        Paragraph aesDesc = new Paragraph("Advanced Encryption Standard with 256-bit key size for message encryption, providing one of the strongest encryption levels available today.");
+        Paragraph aesDesc = new Paragraph("Messages, files and file names are encrypted with AES-256 in GCM mode, with a new random value for every message.");
         
-        H4 sigTitle = new H4("Digital Signatures");
-        Paragraph sigDesc = new Paragraph("Cryptographic mechanism to verify message integrity and sender authenticity, preventing tampering and ensuring non-repudiation.");
+        H4 sigTitle = new H4("Tamper Detection");
+        Paragraph sigDesc = new Paragraph("GCM authenticates the stored data, so content that was changed in the database is rejected instead of displayed.");
         
         algoDetails.add(ecdhTitle, ecdhDesc, aesTitle, aesDesc, sigTitle, sigDesc);
         algorithm.add(algoTitle, algoDetails);
@@ -349,10 +249,10 @@ public class HomePage extends VerticalLayout {
             .set("box-shadow", "0 2px 4px rgba(0, 0, 0, 0.05)")
             .set("width", "100%");
         
-        Paragraph benefit1 = new Paragraph("• Complete message confidentiality - preventing access to message content from any external source, including the server itself");
-        Paragraph benefit2 = new Paragraph("• Secure key exchange - creating a communication channel where shared keys are generated dynamically and securely");
-        Paragraph benefit3 = new Paragraph("• Identity authentication - mechanism that verifies sender and recipient identities without relying on third parties");
-        Paragraph benefit4 = new Paragraph("• Real-time performance and synchronization - combining advanced security with high response speed");
+        Paragraph benefit1 = new Paragraph("• Confidential storage - the database holds only encrypted content");
+        Paragraph benefit2 = new Paragraph("• Separate keys - one chat cannot be read with the key of another");
+        Paragraph benefit3 = new Paragraph("• Members only - every read and every action checks that you belong to the chat");
+        Paragraph benefit4 = new Paragraph("• Real-time updates - messages appear immediately for everyone in the chat");
         
         benefits.add(benefit1, benefit2, benefit3, benefit4);
         
@@ -393,13 +293,13 @@ public class HomePage extends VerticalLayout {
         H3 archTitle = new H3("Three-Tier Architecture");
         
         H4 tier1Title = new H4("Presentation Layer");
-        Paragraph tier1Desc = new Paragraph("Built with Vaadin framework, providing a secure and responsive user interface with client-side encryption capabilities.");
+        Paragraph tier1Desc = new Paragraph("Built with Vaadin framework, providing a responsive user interface for computers and phones.");
         
         H4 tier2Title = new H4("Business Logic Layer");
-        Paragraph tier2Desc = new Paragraph("Powered by Spring Boot and TomCat server, handling core business logic, REST API, WebSocket communication, and security protocols.");
+        Paragraph tier2Desc = new Paragraph("Powered by Spring Boot and TomCat server, handling the business logic, permissions, encryption and WebSocket communication.");
         
         H4 tier3Title = new H4("Data Layer");
-        Paragraph tier3Desc = new Paragraph("MongoDB NoSQL database for flexible document storage, high performance, and native encryption support.");
+        Paragraph tier3Desc = new Paragraph("MongoDB NoSQL database for flexible document storage, with indexes for fast loading of chats.");
         
         architecture.add(archTitle, tier1Title, tier1Desc, tier2Title, tier2Desc, tier3Title, tier3Desc);
         
@@ -416,7 +316,7 @@ public class HomePage extends VerticalLayout {
         Paragraph protocol1 = new Paragraph("• WebSocket for real-time bi-directional communication");
         Paragraph protocol2 = new Paragraph("• HTTP/HTTPS for client-server communication");
         Paragraph protocol3 = new Paragraph("• TCP for reliable data transfer");
-        Paragraph protocol4 = new Paragraph("• SSL/TLS for secure data transmission");
+        Paragraph protocol4 = new Paragraph("• SSL/TLS when the site is served over HTTPS");
         
         protocols.add(protocolTitle, protocol1, protocol2, protocol3, protocol4);
         
@@ -439,7 +339,7 @@ public class HomePage extends VerticalLayout {
         H3 projectInfo = new H3("SmallTalk Project");
         projectInfo.getStyle().set("margin-bottom", "16px");
         
-        Paragraph projectDesc = new Paragraph("A secure end-to-end encrypted communication platform developed as a final project for Software Engineering.");
+        Paragraph projectDesc = new Paragraph("A messaging platform with encrypted storage, developed as a final project for Software Engineering.");
         projectDesc.getStyle()
             .set("max-width", "600px")
             .set("margin", "0 auto 24px");
@@ -482,35 +382,12 @@ public class HomePage extends VerticalLayout {
                 
         return box;
     }
-    
+
     private void loadNewQuote() {
-        if (quoteContainer == null) return;
-        
-        try {
-            String selectedQuote;
-            
-            // ניסיון לטעון מהשירות, אם יש
-            if (quoteService != null) {
-                try {
-                    QuoteService.Quote serviceQuote = quoteService.getRandomMotivationalQuote();
-                    selectedQuote = "💡 \"" + serviceQuote.getText() + "\" - " + serviceQuote.getAuthor();
-                } catch (Exception e) {
-                    // אם השירות לא זמין, נשתמש ברשימה המקומית
-                    selectedQuote = getRandomLocalQuote();
-                }
-            } else {
-                // אם אין שירות, נשתמש ברשימה המקומית
-                selectedQuote = getRandomLocalQuote();
-            }
-            
-            updateQuoteDisplay(selectedQuote);
-            
-        } catch (Exception e) {
-            // במקרה של שגיאה כללית
-            updateQuoteDisplay("💡 \"כל יום הוא הזדמנות חדשה לגדול!\" 🌱");
-        }
+        QuoteService.Quote quote = quoteService.getRandomMotivationalQuote();
+        updateQuoteDisplay("💡 \"" + quote.text() + "\" - " + quote.author());
     }
-    
+
     private String getRandomLocalQuote() {
         int randomIndex = random.nextInt(motivationalQuotes.size());
         return "💡 " + motivationalQuotes.get(randomIndex);
@@ -532,25 +409,5 @@ public class HomePage extends VerticalLayout {
             .set("animation", "fadeIn 0.5s ease-in");
         
         quoteContainer.add(quoteDiv);
-    }
-    
-    private void setupAutoRefresh() {
-        // טיימר שמתעדכן כל 10 דקות (600000 מילישניות)
-        quoteTimer = new Timer();
-        quoteTimer.scheduleAtFixedRate(new TimerTask() {
-            @Override
-            public void run() {
-                getUI().ifPresent(ui -> ui.access(() -> loadNewQuote()));
-            }
-        }, 600000, 600000); // כל 10 דקות
-    }
-    
-    @Override
-    protected void onDetach(DetachEvent detachEvent) {
-        super.onDetach(detachEvent);
-        // ניקוי הטיימר כשהדף נסגר
-        if (quoteTimer != null) {
-            quoteTimer.cancel();
-        }
     }
 }

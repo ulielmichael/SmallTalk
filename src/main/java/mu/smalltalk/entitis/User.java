@@ -1,5 +1,8 @@
 package mu.smalltalk.entitis;
 
+import java.util.ArrayList;
+import java.util.UUID;
+
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.index.Indexed;
@@ -14,6 +17,14 @@ public class User {
     
     private String password;
 
+    /** Identifies the user to other users, who must not see the email. */
+    @Indexed(unique = true, sparse = true)
+    private String publicId;
+
+    private String bio;
+
+    private ArrayList<String> blockedUsers = new ArrayList<>();   // emails
+
     // קונסטרקטור ריק
     public User() {  }
 
@@ -23,6 +34,7 @@ public class User {
         this.fullName = fullName;  // ראשון
         this.email = email;        // שני
         this.password = password;  // שלישי
+        this.publicId = UUID.randomUUID().toString();
     }
 
     public String getEmail() {
@@ -34,7 +46,7 @@ public class User {
     }
 
     public String getFullName() {
-        return fullName;
+        return fullName != null ? fullName : email;
     }
 
     public void setFullName(String fullName) {
@@ -49,6 +61,22 @@ public class User {
         this.password = password;
     }
     
+    public String getPublicId() {
+        return publicId;
+    }
+
+    public String getBio() {
+        return bio == null ? "" : bio;
+    }
+
+    public void setBio(String bio) {
+        this.bio = bio;
+    }
+
+    public ArrayList<String> getBlockedUsers() {
+        return blockedUsers == null ? new ArrayList<>() : blockedUsers;
+    }
+
     // הוספת getId() שמחזיר את ה-email (כי זה ה-ID)
     public String getId() {
         return email;

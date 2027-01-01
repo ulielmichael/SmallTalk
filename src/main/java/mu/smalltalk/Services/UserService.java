@@ -1,261 +1,251 @@
 package mu.smalltalk.Services;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import mu.smalltalk.entitis.User;
-import mu.smalltalk.Repositories.UserRepository;
-
+import com.vaadin.flow.server.VaadinRequest;
+import com.vaadin.flow.server.VaadinService;
 import com.vaadin.flow.server.VaadinSession;
 
-import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import mu.smalltalk.Repositories.UserRepository;
+import mu.smalltalk.entitis.ProfilePicture;
+import mu.smalltalk.entitis.User;
 
+/** Registration, login and the user of the current session. */
 @Service
 public class UserService {
-    private static UserRepository userRepository = null;
-    private final BCryptPasswordEncoder passwordEncoder;
-    
-    // קבועים לשימוש בניהול השיחה
-    public static final String USER_KEY = "user";
-    public static final String USERNAME_KEY = "username";
-    
-    @Autowired
-    public UserService(UserRepository userRepository) {
-        UserService.userRepository = userRepository;
-        this.passwordEncoder = new BCryptPasswordEncoder();
-        // System.out.println("UserService initialized with repository: " + userRepository);
+
+    public static final int MIN_PASSWORD_LENGTH = 8;
+    public static final int MAX_BIO_LENGTH = 200;
+    public static final int MAX_PICTURE_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_PASSWORD_BYTES = 72;       // BCrypt ignores anything longer
+    private static final int MAX_FAILED_LOGINS = 5;
+    private static final Duration LOCK_TIME = Duration.ofMinutes(1);
+    private static final String USER_KEY = "user";
+
+    private record Failures(int count, Instant last) { }
+
+    private final UserRepository userRepository;
+    private final MongoTemplate mongoTemplate;
+    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    private final Map<String, String> publicIds = new ConcurrentHashMap<>();
+    private final Map<String, Failures> failedLogins = new ConcurrentHashMap<>();
+
+    public UserService(UserRepository userRepository, MongoTemplate mongoTemplate) {
+        this.userRepository = userRepository;
+        this.mongoTemplate = mongoTemplate;
     }
-    
-    /**
-     * בדיקה האם המשתמש הנוכחי מחובר למערכת
-     */
-    public static boolean isUserAuthenticated() {
-        VaadinSession session = VaadinSession.getCurrent();
-        return session != null && session.getAttribute(USER_KEY) != null;
-    }
-    
-    /**
-     * החזרת משתמש מאומת נוכחי
-     */
+
     public static User getAuthenticatedUser() {
         VaadinSession session = VaadinSession.getCurrent();
-        if (session == null) {
-            return null;
-        }
-        return (User) session.getAttribute(USER_KEY);
+        return session == null ? null : (User) session.getAttribute(USER_KEY);
     }
-    
-    /**
-     * ניקוי פרטי המשתמש מהסשן (התנתקות)
-     */
-    public static void clearAuthenticatedUser() {
-        VaadinSession session = VaadinSession.getCurrent();
-        if (session != null) {
-            session.setAttribute(USER_KEY, null);
-            session.setAttribute(USERNAME_KEY, null);
-        }
+
+    public static boolean isUserAuthenticated() {
+        return getAuthenticatedUser() != null;
     }
-    
+
+    /** Remembers the user in the session, under a new session id to prevent session fixation. */
+    public void login(User user) {
+        VaadinService.reinitializeSession(VaadinRequest.getCurrent());
+        VaadinSession.getCurrent().setAttribute(USER_KEY, user);
+    }
+
+    /** Updates the remembered user after a profile change. */
+    public void refreshSession(User user) {
+        VaadinSession.getCurrent().setAttribute(USER_KEY, user);
+    }
+
     public User registerUser(String fullName, String email, String password) {
-        // Log debug information
-        // System.out.println("Registering user: " + fullName + " with email: " + email);
-        
-        // Validate inputs
-        if (email == null || email.trim().isEmpty()) {
-            throw new IllegalArgumentException("Email cannot be null or empty");
+        String cleanName = fullName == null ? "" : fullName.trim();
+        String cleanEmail = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+        checkName(cleanName);
+        if (!cleanEmail.matches("[^\\s@|]+@[^\\s@|]+\\.[^\\s@|]+")) {
+            throw new IllegalArgumentException("Please enter a valid email address");
         }
-        
-        if (fullName == null || fullName.trim().isEmpty()) {
-            throw new IllegalArgumentException("Full name cannot be null or empty");
-        }
-        
-        if (password == null || password.trim().isEmpty()) {
-            throw new IllegalArgumentException("Password cannot be null or empty");
-        }
-        
-        // Check if email already exists - קריטי לבצע בדיקה זו
-        if (userRepository.existsByEmail(email)) {
-            // System.out.println("Registration failed: Email already exists: " + email);
-            throw new RuntimeException("Email already registered");
-        }
-        
+        checkNewPassword(password);
         try {
-            // Hash the password
-            String hashedPassword = passwordEncoder.encode(password);
-            // System.out.println("Password hashed successfully for user: " + email);
-            
-            // Create a new user
-            User user = new User(fullName, email, hashedPassword);
-            // System.out.println("User object created: " + user);
-            
-            // Save the user to the database
-            User savedUser = userRepository.save(user);
-            // System.out.println("User saved successfully with email: " + savedUser.getEmail());
-            
-            return savedUser;
-        } catch (Exception e) {
-            // System.err.println("Error during user registration: " + e.getMessage());
-            e.printStackTrace();
-            throw new RuntimeException("Registration failed: " + e.getMessage(), e);
+            return userRepository.insert(new User(cleanName, cleanEmail, passwordEncoder.encode(password)));
+        } catch (DuplicateKeyException e) {
+            throw new IllegalArgumentException("Email already registered");
         }
     }
+
+    /** @throws IllegalArgumentException with a message that is safe to show to the user */
     public User authenticateUser(String email, String password) {
-    // System.out.println("Authenticating user with email: " + email);
-    
-    if (email == null || email.trim().isEmpty()) {
-        throw new IllegalArgumentException("Email cannot be null or empty");
-    }
-    
-    if (password == null || password.trim().isEmpty()) {
-        throw new IllegalArgumentException("Password cannot be null or empty");
-    }
-    
-    try {
-        Optional<User> userOptional = userRepository.findByEmail(email);
-        
-        if (userOptional.isPresent()) {
-            User user = userOptional.get();
-            // System.out.println("User found in database: " + user.getEmail());
-            
-            String storedPassword = user.getPassword();
-            boolean passwordMatches = false;
-            
-            // בדיקה אם הסיסמה המאוחסנת היא BCrypt hash
-            if (storedPassword.startsWith("$2a$") || storedPassword.startsWith("$2b$") || storedPassword.startsWith("$2y$")) {
-                // סיסמה מוצפנת - השתמש ב-BCrypt
-                passwordMatches = passwordEncoder.matches(password, storedPassword);
-                // System.out.println("Using BCrypt validation");
-            } else {
-                // סיסמה לא מוצפנת (legacy) - השוואה ישירה
-                passwordMatches = password.equals(storedPassword);
-                // System.out.println("Using plain text validation (legacy)");
-                
-                // אופציונלי: עדכן לסיסמה מוצפנת
-                if (passwordMatches) {
-                    String hashedPassword = passwordEncoder.encode(password);
-                    user.setPassword(hashedPassword);
-                    userRepository.save(user);
-                    // System.out.println("Updated password to BCrypt hash for user: " + email);
-                }
-            }
-            
-            if (passwordMatches) {
-                // System.out.println("Password matched for user: " + email);
-                
-                // Set the current authenticated user
-                VaadinSession session = VaadinSession.getCurrent();
-                session.setAttribute(USER_KEY, user);
-                session.setAttribute(USERNAME_KEY, user.getEmail());
-                
-                return user;
-            } else {
-                // System.out.println("Password did not match for user: " + email);
-                // System.out.println("Provided password: " + password);
-                // System.out.println("Stored hash: " + storedPassword);
-            }
-        } else {
-            // System.out.println("No user found with email: " + email);
-            
-            // Debug: הדפס את כל המשתמשים כדי לבדוק מה יש במסד הנתונים
-            List<User> allUsers = getAllUsers();
-            // System.out.println("Total users in database: " + allUsers.size());
-            for (User u : allUsers) {
-                // System.out.println("  - User: " + u.getEmail() + " (ID: " + u.getEmail() + ")");
-            }
+        String typedEmail = email == null ? "" : email.trim();
+        String key = typedEmail.toLowerCase(Locale.ROOT);
+        checkNotLocked(key);
+
+        // Accounts of the first version may have been saved with capital letters.
+        Optional<User> user = userRepository.findById(typedEmail).or(() -> userRepository.findById(key));
+        if (user.isEmpty() || password == null || !passwordMatches(user.get(), password)) {
+            failedLogins.merge(key, new Failures(1, Instant.now()),
+                    (old, added) -> new Failures(old.count() + 1, added.last()));
+            throw new IllegalArgumentException("Wrong email or password");
         }
-    } catch (Exception e) {
-        // System.err.println("Error during authentication: " + e.getMessage());
-        e.printStackTrace();
+        failedLogins.remove(key);
+        return user.get();
     }
-    
-    throw new RuntimeException("Invalid email or password");
-}
-    
-    
-    public User getCurrentUser() {
-        return getAuthenticatedUser();
+
+    /** Gives accounts of the first version a public id. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void addMissingPublicIds() {
+        Query missing = Query.query(Criteria.where("publicId").exists(false));
+        missing.fields().include("_id");
+        for (User user : mongoTemplate.find(missing, User.class)) {
+            mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(user.getEmail()).and("publicId").exists(false)),
+                    new Update().set("publicId", UUID.randomUUID().toString()), User.class);
+        }
     }
-    
-    public void logout() {
-        clearAuthenticatedUser();
+
+    public String emailOf(String publicId) {
+        return userRepository.findByPublicId(publicId).map(User::getEmail)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
     }
-    
-    // Method to update user's profile picture
-    public void updateProfilePicture(User user) {
-        if (user != null && user.getEmail() != null) {
+
+    /** Public ids never change, so they are remembered after the first lookup. */
+    public String publicIdOf(String userId) {
+        return publicIds.computeIfAbsent(userId, id -> getUser(id).getPublicId());
+    }
+
+    /** Finds people by part of their name, or by their exact email. */
+    public List<User> search(String userId, String words) {
+        String clean = words == null ? "" : words.strip();
+        Query query = Query.query(new Criteria().andOperator(Criteria.where("_id").ne(userId),
+                new Criteria().orOperator(Criteria.where("fullName").regex(Pattern.quote(clean), "i"),
+                        Criteria.where("_id").is(clean.toLowerCase(Locale.ROOT)))));
+        query.with(Sort.by("fullName")).limit(30);
+        return mongoTemplate.find(query, User.class);
+    }
+
+    public User getUser(String userId) {
+        return userRepository.findById(userId).orElseThrow(() -> new IllegalArgumentException("User not found"));
+    }
+
+    public User updateProfile(String userId, String fullName, String bio) {
+        String cleanName = fullName == null ? "" : fullName.trim();
+        String cleanBio = bio == null ? "" : bio.trim();
+        checkName(cleanName);
+        if (cleanBio.length() > MAX_BIO_LENGTH) {
+            throw new IllegalArgumentException("Bio can have up to " + MAX_BIO_LENGTH + " characters");
+        }
+        update(userId, new Update().set("fullName", cleanName).set("bio", cleanBio));
+        return getUser(userId);
+    }
+
+    public void changePassword(String userId, String currentPassword, String newPassword) {
+        User user = getUser(userId);
+        if (currentPassword == null || !passwordMatches(user, currentPassword)) {
+            throw new IllegalArgumentException("The current password is wrong");
+        }
+        checkNewPassword(newPassword);
+        update(userId, new Update().set("password", passwordEncoder.encode(newPassword)));
+    }
+
+    public void setBlocked(String userId, String otherUserId, boolean blocked) {
+        update(userId, blocked ? new Update().addToSet("blockedUsers", otherUserId)
+                : new Update().pull("blockedUsers", otherUserId));
+    }
+
+    public boolean hasBlocked(String userId, String otherUserId) {
+        return userRepository.findById(userId).map(user -> user.getBlockedUsers().contains(otherUserId)).orElse(false);
+    }
+
+    public void savePicture(String userId, String mimeType, byte[] content) {
+        if (!"IMAGE".equals(ChatService.mediaTypeOf(mimeType)) || content.length > MAX_PICTURE_BYTES) {
+            throw new IllegalArgumentException("Please choose a PNG, JPEG, GIF or WebP picture of up to 2 MB");
+        }
+        mongoTemplate.save(new ProfilePicture(userId, content, mimeType));
+    }
+
+    public Optional<ProfilePicture> getPicture(String userId) {
+        return Optional.ofNullable(mongoTemplate.findById(userId, ProfilePicture.class));
+    }
+
+    /** Which of these users have a picture, without loading the pictures. */
+    public Map<String, String> getPictureTypes(Collection<String> userIds) {
+        Query query = Query.query(Criteria.where("_id").in(userIds));
+        query.fields().exclude("content");
+        return mongoTemplate.find(query, ProfilePicture.class).stream()
+                .collect(Collectors.toMap(ProfilePicture::userId, ProfilePicture::mimeType));
+    }
+
+    private void update(String userId, Update update) {
+        mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(userId)), update, User.class);
+    }
+
+    private static void checkName(String name) {
+        if (name.isEmpty() || name.length() > 60) {
+            throw new IllegalArgumentException("Please enter your full name (up to 60 characters)");
+        }
+    }
+
+    private static void checkNewPassword(String password) {
+        if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
+            throw new IllegalArgumentException("Password must have at least " + MIN_PASSWORD_LENGTH + " characters");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new IllegalArgumentException("Password is too long");
+        }
+    }
+
+    public List<User> getOtherUsers(String userId) {
+        return userRepository.findAll().stream()
+                .filter(user -> !user.getEmail().equals(userId))
+                .sorted(Comparator.comparing(User::getFullName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    public List<User> getUsers(Collection<String> userIds) {
+        return userRepository.findAllById(userIds);
+    }
+
+    private void checkNotLocked(String key) {
+        Instant cutoff = Instant.now().minus(LOCK_TIME);
+        failedLogins.values().removeIf(failures -> failures.last().isBefore(cutoff));
+        Failures failures = failedLogins.get(key);
+        if (failures != null && failures.count() >= MAX_FAILED_LOGINS) {
+            throw new IllegalArgumentException("Too many attempts. Please try again in a minute");
+        }
+    }
+
+    private boolean passwordMatches(User user, String password) {
+        String stored = user.getPassword();
+        if (stored == null) {
+            return false;
+        }
+        if (stored.matches("\\$2[aby]\\$.*")) {
+            return passwordEncoder.matches(password, stored);
+        }
+        // Old account with a plain-text password: hash it on the first successful login.
+        boolean matches = password.equals(stored);
+        if (matches) {
+            user.setPassword(passwordEncoder.encode(password));
             userRepository.save(user);
-        } else {
-            throw new IllegalArgumentException("User or ID cannot be null");
         }
-    }
-    
-    // Alternative method if you prefer to pass ID and image data separately
-    public void updateProfilePicture(String userId, String profilePicData) {
-        if (userId != null && !userId.trim().isEmpty()) {
-            Optional<User> userOptional = userRepository.findById(userId);
-            if (userOptional.isPresent()) {
-                User user = userOptional.get();
-                // user.setProfilePic(profilePicData);
-                userRepository.save(user);
-            } else {
-                throw new RuntimeException("User not found with ID: " + userId);
-            }
-        } else {
-            throw new IllegalArgumentException("User ID cannot be null or empty");
-        }
-    }
-    
-    public void updateProfilePictureByEmail(String email, String profilePicData) {
-        if (email != null && !email.trim().isEmpty()) {
-            Optional<User> userOptional = userRepository.findByEmail(email);
-            if (userOptional.isPresent()) {
-                User user = userOptional.get();
-                // user.setProfilePic(profilePicData);
-                userRepository.save(user);
-            } else {
-                throw new RuntimeException("User not found with email: " + email);
-            }
-        } else {
-            throw new IllegalArgumentException("User email cannot be null or empty");
-        }
-    }
-
- public static User getUserById(String email) {
-    if (email == null || email.isEmpty()) {
-        return null;
-    }
-    // תשתמש ב-findByEmail במקום findById
-    Optional<User> userOptional = userRepository.findByEmail(email);
-    return userOptional.orElse(null);
-}
-
-public static User getUserByEmail(String email) {
-    if (email == null || email.isEmpty()) {
-        return null;
-    }
-    // תיקון: תשתמש ב-findByEmail במקום findById
-    Optional<User> userOptional = userRepository.findByEmail(email);
-    return userOptional.orElse(null);
-}
-
-// גם תוסיף פונקציה לניקוי מסד הנתונים אם צריך למחוק משתמשים שגויים
-public void deleteUserByEmail(String email) {
-    Optional<User> userOptional = userRepository.findByEmail(email);
-    if (userOptional.isPresent()) {
-        userRepository.delete(userOptional.get());
-        // System.out.println("Deleted user: " + email);
-    }
-}
-
-        
-
-    public static List<User> getAllUsers() {
-        List<User> users = new ArrayList<>();
-        userRepository.findAll().forEach(users::add);
-        return users;
+        return matches;
     }
 }
