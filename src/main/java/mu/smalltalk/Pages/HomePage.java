@@ -1,18 +1,13 @@
 package mu.smalltalk.Pages;
 
-import com.vaadin.flow.component.DetachEvent;
-import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.dependency.CssImport;
 import com.vaadin.flow.component.html.*;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.router.Route;
-import org.springframework.beans.factory.annotation.Autowired;
 import mu.smalltalk.Services.QuoteService;
 
-import java.util.Timer;
-import java.util.TimerTask;
 import java.util.List;
 import java.util.Arrays;
 import java.util.Random;
@@ -21,11 +16,9 @@ import java.util.Random;
 @Route("/")
 public class HomePage extends VerticalLayout {
     
-    @Autowired
-    private QuoteService quoteService;
+    private final QuoteService quoteService;
     
     private Div quoteContainer;
-    private Timer quoteTimer;
     private Random random = new Random();
     
     // רשימת משפטי חיזוק בעברית
@@ -47,17 +40,19 @@ public class HomePage extends VerticalLayout {
         "הדרך הטובה ביותר לחזות את העתיד היא ליצור אותו! 🔮"
     );
     
-    public HomePage() {
+    public HomePage(QuoteService quoteService) {
+        this.quoteService = quoteService;
+
         // Set basic page properties
         addClassName("home-page");
         setSpacing(false);
         setMargin(false);
-        setPadding(true);
+        setPadding(false);
         setSizeFull();
         getStyle().set("background-color", "#f5f7fa");
         
         // Navigation bar
-        HorizontalLayout navbar = createNavigationBar();
+        NavBar navbar = new NavBar("");
         
         // Hero section
         Div heroSection = createHeroSection();
@@ -77,91 +72,8 @@ public class HomePage extends VerticalLayout {
         // Add all components to the main layout
         add(navbar, heroSection, featuresSection, securitySection, technologySection, footer);
         
-        // הגדרת טיימר לעדכון משפט כל 10 דקות
-        setupAutoRefresh();
     }
-    
-    private HorizontalLayout createNavigationBar() {
-        HorizontalLayout navbar = new HorizontalLayout();
-        navbar.setWidthFull();
-        navbar.setHeight("80px");
-        navbar.setJustifyContentMode(JustifyContentMode.BETWEEN);
-        navbar.setAlignItems(Alignment.CENTER);
-        navbar.getStyle()
-            .set("background-color", "#ffffff")
-            .set("padding", "0 24px")
-            .set("box-shadow", "0 2px 4px rgba(0, 0, 0, 0.1)")
-            .set("position", "sticky")
-            .set("top", "0")
-            .set("z-index", "1000");
-        
-        // חלק שמאל - לוגו
-        HorizontalLayout leftSection = new HorizontalLayout();
-        leftSection.setAlignItems(Alignment.CENTER);
-        leftSection.setSpacing(true);
-        
-        // לוגו עם טקסט
-        HorizontalLayout logoContainer = new HorizontalLayout();
-        logoContainer.setAlignItems(Alignment.CENTER);
-        logoContainer.setSpacing(true);
-        logoContainer.getStyle().set("cursor", "pointer");
-        
-        // תמונת הלוגו
-        Image logo = new Image("images/live-chat.png", "SmallTalk");
-        logo.setHeight("40px");
-        logo.setWidth("auto");
-        
-        // טקסט הלוגו
-        H3 logoText = new H3("SmallTalk");
-        logoText.getStyle()
-            .set("margin", "0")
-            .set("color", "#2a5885")
-            .set("font-weight", "bold")
-            .set("font-size", "22px");
-        
-        logoContainer.add(logo, logoText);
-        logoContainer.addClickListener(e -> logoContainer.getUI().ifPresent(ui -> ui.navigate("")));
-        
-        leftSection.add(logoContainer);
-        
-        // חלק ימין - תפריט ניווט
-        HorizontalLayout navLinks = new HorizontalLayout();
-        navLinks.setSpacing(true);
-        navLinks.setAlignItems(Alignment.CENTER);
-        
-        Anchor homeLink = new Anchor("#", "Home");
-        homeLink.getStyle().set("font-weight", "bold");
 
-        Anchor chatlink = new Anchor("chat", "Chat");
-        Anchor loginLink = new Anchor("login", "Login");
-        Anchor signupLink = new Anchor("signup", "Signup");
-        Anchor featuresLink = new Anchor("#features", "Features");
-        Anchor securityLink = new Anchor("#security", "Security");
-        Anchor techLink = new Anchor("#technology", "Technology");
-        Anchor aboutLink = new Anchor("#about", "About");
-        
-        navLinks.add(homeLink, featuresLink, securityLink, techLink, aboutLink, chatlink, loginLink, signupLink);
-        
-        // Style all links
-        for (int i = 0; i < navLinks.getComponentCount(); i++) {
-            com.vaadin.flow.component.Component component = navLinks.getComponentAt(i);
-            if (component instanceof Anchor) {
-                ((Anchor) component).getStyle()
-                    .set("color", "#444")
-                    .set("text-decoration", "none")
-                    .set("margin", "0 8px")
-                    .set("padding", "6px 12px")
-                    .set("border-radius", "4px")
-                    .set("transition", "background-color 0.3s")
-                    .set("white-space", "nowrap");
-            }
-        }
-        
-        navbar.add(leftSection, navLinks);
-        
-        return navbar;
-    }
-    
     private Div createHeroSection() {
         Div heroSection = new Div();
         heroSection.setWidthFull();
@@ -224,9 +136,9 @@ public class HomePage extends VerticalLayout {
             .set("border", "1px solid rgba(255, 255, 255, 0.2)")
             .set("box-shadow", "0 4px 6px rgba(0, 0, 0, 0.1)");
         
-        // טעינת משפט ראשוני
-        loadNewQuote();
-        
+        // המשפט הראשון מגיע מהרשימה המקומית, כדי שהדף לא ימתין לשירות חיצוני
+        updateQuoteDisplay(getRandomLocalQuote());
+
         // כפתור רענון מעוצב
         Button refreshButton = new Button("🔄 משפט חדש");
         refreshButton.getStyle()
@@ -242,19 +154,7 @@ public class HomePage extends VerticalLayout {
             .set("backdrop-filter", "blur(5px)");
         
         refreshButton.addClickListener(e -> {
-            // אפקט חזותי של טעינה
-            refreshButton.setText("⏳ טוען...");
             loadNewQuote();
-            // החזרת הטקסט אחרי זמן קצר
-            getUI().ifPresent(ui -> {
-                Timer timer = new Timer();
-                timer.schedule(new TimerTask() {
-                    @Override
-                    public void run() {
-                        ui.access(() -> refreshButton.setText("🔄 משפט חדש"));
-                    }
-                }, 500);
-            });
         });
         
         heroSection.add(title, logoImage, subtitle, description, ctaButton, quoteContainer, refreshButton);
@@ -482,35 +382,12 @@ public class HomePage extends VerticalLayout {
                 
         return box;
     }
-    
+
     private void loadNewQuote() {
-        if (quoteContainer == null) return;
-        
-        try {
-            String selectedQuote;
-            
-            // ניסיון לטעון מהשירות, אם יש
-            if (quoteService != null) {
-                try {
-                    QuoteService.Quote serviceQuote = quoteService.getRandomMotivationalQuote();
-                    selectedQuote = "💡 \"" + serviceQuote.getText() + "\" - " + serviceQuote.getAuthor();
-                } catch (Exception e) {
-                    // אם השירות לא זמין, נשתמש ברשימה המקומית
-                    selectedQuote = getRandomLocalQuote();
-                }
-            } else {
-                // אם אין שירות, נשתמש ברשימה המקומית
-                selectedQuote = getRandomLocalQuote();
-            }
-            
-            updateQuoteDisplay(selectedQuote);
-            
-        } catch (Exception e) {
-            // במקרה של שגיאה כללית
-            updateQuoteDisplay("💡 \"כל יום הוא הזדמנות חדשה לגדול!\" 🌱");
-        }
+        QuoteService.Quote quote = quoteService.getRandomMotivationalQuote();
+        updateQuoteDisplay("💡 \"" + quote.text() + "\" - " + quote.author());
     }
-    
+
     private String getRandomLocalQuote() {
         int randomIndex = random.nextInt(motivationalQuotes.size());
         return "💡 " + motivationalQuotes.get(randomIndex);
@@ -532,25 +409,5 @@ public class HomePage extends VerticalLayout {
             .set("animation", "fadeIn 0.5s ease-in");
         
         quoteContainer.add(quoteDiv);
-    }
-    
-    private void setupAutoRefresh() {
-        // טיימר שמתעדכן כל 10 דקות (600000 מילישניות)
-        quoteTimer = new Timer();
-        quoteTimer.scheduleAtFixedRate(new TimerTask() {
-            @Override
-            public void run() {
-                getUI().ifPresent(ui -> ui.access(() -> loadNewQuote()));
-            }
-        }, 600000, 600000); // כל 10 דקות
-    }
-    
-    @Override
-    protected void onDetach(DetachEvent detachEvent) {
-        super.onDetach(detachEvent);
-        // ניקוי הטיימר כשהדף נסגר
-        if (quoteTimer != null) {
-            quoteTimer.cancel();
-        }
     }
 }

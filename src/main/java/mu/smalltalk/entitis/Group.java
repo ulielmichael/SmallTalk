@@ -1,42 +1,52 @@
 package mu.smalltalk.entitis;
 
 import java.util.ArrayList;
-import java.util.List;
 
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
+/** A conversation: either a named group or a private chat between two users. */
 @Document(collection = "groups")
-public class Group 
-{
+public class Group {
+
     @Id
-    private String name;
-    private ArrayList<String> users;   // emails(user id) list
-    // private ArrayList memberIds;
-    
+    private String id;
+    private String name;                // null in old documents, where the id was the name
+    private String ownerId;             // null in old documents
+    private boolean direct;             // true for a private chat
+    @Indexed
+    private ArrayList<String> users = new ArrayList<>();   // emails (user ids)
+
     public Group() { }
 
-    public Group(String name) 
-    {
+    public Group(String id, String name, String ownerId, boolean direct) {
+        this.id = id;
         this.name = name;
-        this.users = new ArrayList<>();
+        this.ownerId = ownerId;
+        this.direct = direct;
     }
 
-    public void addUserId(String userId)
-    {
-        users.add(userId);
+    public void addUserId(String userId) {
+        if (!users.contains(userId)) {
+            users.add(userId);
+        }
+    }
+
+    public String getId() {
+        return id;
     }
 
     public String getName() {
-        return name;
-    }
-    public String getId() {
-        return this.name;
+        return name != null ? name : id;
     }
 
-    
-    public void setName(String name) {
-        this.name = name;
+    public String getOwnerId() {
+        return ownerId;
+    }
+
+    public boolean isDirect() {
+        return direct;
     }
 
     public ArrayList<String> getUsers() {
@@ -44,21 +54,21 @@ public class Group
     }
 
     public void setUsers(ArrayList<String> users) {
-        this.users = users;
+        this.users = users != null ? users : new ArrayList<>();
     }
-    //    public List<String> getMemberIds() {
-    //     if (memberIds == null) {
-    //         memberIds = new ArrayList<>();
-    //     }
-    //     return getMemberIds();
-    // }
+
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof Group group && id != null && id.equals(group.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return id == null ? 0 : id.hashCode();
+    }
 
     @Override
     public String toString() {
-        return "Group [name=" + name + ", users=" + users + "]";
+        return "Group [id=" + id + ", name=" + getName() + ", users=" + users.size() + "]";
     }
-
-    
-
- 
 }

@@ -34,7 +34,7 @@ public class User {
     }
 
     public String getFullName() {
-        return fullName;
+        return fullName != null ? fullName : email;
     }
 
     public void setFullName(String fullName) {

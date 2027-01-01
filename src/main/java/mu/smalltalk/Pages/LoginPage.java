@@ -1,7 +1,7 @@
 package mu.smalltalk.Pages;
 
 import com.vaadin.flow.component.dependency.CssImport;
-import com.vaadin.flow.component.UI;
+import com.vaadin.flow.component.Key;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.html.*;
 import com.vaadin.flow.component.icon.VaadinIcon;
@@ -14,7 +14,6 @@ import com.vaadin.flow.component.textfield.EmailField;
 import com.vaadin.flow.component.textfield.PasswordField;
 import com.vaadin.flow.router.Route;
 import com.vaadin.flow.router.RouterLink;
-import com.vaadin.flow.server.VaadinSession;
 
 import mu.smalltalk.Pages.Chatpage;
 import mu.smalltalk.Services.UserService;
@@ -44,7 +43,7 @@ public class LoginPage extends VerticalLayout {
         getStyle().set("background-color", "#f5f7fa");
         
         // Add navigation bar at the top
-        HorizontalLayout navbar = createNavigationBar();
+        NavBar navbar = new NavBar("login");
         
         // Create the two-column layout
         HorizontalLayout mainLayout = new HorizontalLayout();
@@ -68,81 +67,7 @@ public class LoginPage extends VerticalLayout {
         add(navbar, mainLayout);
     }
     
-    // Navigation bar method copied from HomePage
-    private HorizontalLayout createNavigationBar() {
-        HorizontalLayout navbar = new HorizontalLayout();
-        navbar.setWidthFull();
-        navbar.setHeight("64px");
-        navbar.setJustifyContentMode(JustifyContentMode.BETWEEN);
-        navbar.setAlignItems(Alignment.CENTER);
-        navbar.getStyle()
-            .set("background-color", "#ffffff")
-            .set("padding", "0 24px")
-            .set("box-shadow", "0 2px 4px rgba(0, 0, 0, 0.1)")
-            .set("position", "sticky")
-            .set("top", "0")
-            .set("z-index", "1000");
-        
-        // Logo with text - create horizontal container for logo and text
-        HorizontalLayout logoContainer = new HorizontalLayout();
-        logoContainer.setAlignItems(Alignment.CENTER);
-        logoContainer.setSpacing(true);
-        logoContainer.getStyle().set("cursor", "pointer");
-        
-        // Logo image
-        Image logo = new Image("images/live-chat.png", "SmallTalk");
-        logo.setHeight("40px");
-        logo.setWidth("auto");
-        
-        // Logo text
-        H3 logoText = new H3("SmallTalk");
-        logoText.getStyle()
-            .set("margin", "0")
-            .set("color", "#2a5885")
-            .set("font-weight", "bold")
-            .set("font-size", "22px");
-        
-        // Add logo and text to container
-        logoContainer.add(logo, logoText);
-        
-        // Add click to return to home page
-        logoContainer.addClickListener(e -> logoContainer.getUI().ifPresent(ui -> ui.navigate("")));
-        
-        // Navigation links
-        HorizontalLayout navLinks = new HorizontalLayout();
-        navLinks.setSpacing(true);
-        
-        Anchor homeLink = new Anchor("", "Home");
-        Anchor chatlink = new Anchor("chat", "Chat");
-        Anchor loginLink = new Anchor("login", "Login");
-        loginLink.getStyle().set("font-weight", "bold"); // Highlight the current page
-        Anchor signupLink = new Anchor("signup", "Signup");
-        Anchor featuresLink = new Anchor("#features", "Features");
-        Anchor securityLink = new Anchor("#security", "Security");
-        Anchor techLink = new Anchor("#technology", "Technology");
-        Anchor aboutLink = new Anchor("#about", "About");
-        
-        navLinks.add(homeLink, featuresLink, securityLink, techLink, aboutLink, chatlink, loginLink,  signupLink);
-        
-        // Style all links
-        for (int i = 0; i < navLinks.getComponentCount(); i++) {
-            com.vaadin.flow.component.Component component = navLinks.getComponentAt(i);
-            if (component instanceof Anchor) {
-                ((Anchor) component).getStyle()
-                    .set("color", "#444")
-                    .set("text-decoration", "none")
-                    .set("margin", "0 12px")
-                    .set("padding", "6px 12px")
-                    .set("border-radius", "4px")
-                    .set("transition", "background-color 0.3s");
-            }
-        }
-        
-        // Add logo container and nav links to navbar
-        navbar.add(logoContainer, navLinks);
-        return navbar;
-    }
-    
+
     private VerticalLayout createLoginFormColumn() {
         VerticalLayout column = new VerticalLayout();
         column.addClassName("login-form-column");
@@ -245,6 +170,7 @@ public class LoginPage extends VerticalLayout {
             .set("font-weight", "500")
             .set("cursor", "pointer");
         loginButton.setWidthFull();
+        loginButton.addClickShortcut(Key.ENTER);
         loginButton.setHeight("48px");
         
         // Add login button click handler
@@ -261,38 +187,11 @@ public class LoginPage extends VerticalLayout {
                 String email = emailField.getValue();
                 String password = passwordField.getValue();
                 
-                // Log the login attempt (for debugging)
-                // System.out.println("Login attempt for email: " + email);
-                
                 // Try to authenticate the user
                 User authenticatedUser = userService.authenticateUser(email, password);
-                
-                // Additional null check
-                if (authenticatedUser == null) {
-                    Notification.show("Authentication failed: Invalid credentials", 
-                        3000, Notification.Position.TOP_CENTER)
-                        .addThemeVariants(NotificationVariant.LUMO_ERROR);
-                    
-                    // Optional: Add some logging
-                    // System.err.println("Login failed for email: " + email);
-                    return;
-                }
-                
-                // Determine display name
-                String displayName = authenticatedUser.getFullName() != null && !authenticatedUser.getFullName().isEmpty()
-                    ? authenticatedUser.getFullName()
-                    : authenticatedUser.getEmail();
-                
-                // Store session attributes
-                VaadinSession session = VaadinSession.getCurrent();
-                session.setAttribute("username", displayName);
-                session.setAttribute("userEmail", authenticatedUser.getEmail());
-                session.setAttribute("sessionId", null);
-                
-                // Store in localStorage for persistence
-                UI.getCurrent().getPage().executeJs(
-                    "localStorage.setItem('chat-session-id', $0);", displayName);
-                
+                userService.login(authenticatedUser);
+                String displayName = authenticatedUser.getFullName();
+
                 // Successful login notification
                 Notification.show("Login successful! Welcome, " + displayName,
                     3000, Notification.Position.TOP_CENTER)
@@ -301,14 +200,8 @@ public class LoginPage extends VerticalLayout {
                 // Navigate to chat page
                 getUI().ifPresent(ui -> ui.navigate(Chatpage.class));
                 
-            } catch (Exception ex) {
-                // Detailed error logging
-                // System.err.println("Login error: " + ex.getMessage());
-                ex.printStackTrace();
-                
-                // Show generic error message to user
-                Notification.show("Login failed. Please check your credentials and try again.",
-                    3000, Notification.Position.TOP_CENTER)
+            } catch (IllegalArgumentException ex) {
+                Notification.show(ex.getMessage(), 3000, Notification.Position.TOP_CENTER)
                     .addThemeVariants(NotificationVariant.LUMO_ERROR);
             }
         });

@@ -1,146 +1,129 @@
 package mu.smalltalk.Services;
 
-import java.util.Arrays;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Base64;
 
+import javax.crypto.Cipher;
+import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import mu.smalltalk.security.Aes256;
+/**
+ * Encrypts message content before it reaches the database, with AES-256-GCM.
+ * Every chat has its own key, derived from one master key, and every value has its own
+ * random IV. GCM also detects any change to the stored bytes.
+ *
+ * The server holds the master key, so this protects a leaked database. It is not
+ * end-to-end encryption: that requires keys that exist only in the users' browsers.
+ */
 @Service
 public class EncryptionService {
 
-    private final Aes256 encryptionEngine;
-    private final ExecutorService executorService;
+    private static final Logger log = LoggerFactory.getLogger(EncryptionService.class);
+    private static final int KEY_BYTES = 32;
+    private static final int IV_BYTES = 12;
+    private static final int TAG_BITS = 128;
 
-  @Autowired(required = false)
-    public EncryptionService(Aes256 encryptionEngine) {
-        this.encryptionEngine = encryptionEngine != null ? encryptionEngine : initializeEncryption();
-        this.executorService = Executors.newFixedThreadPool(2);
+    private final SecureRandom random = new SecureRandom();
+    private final byte[] masterKey;
+
+    @Autowired
+    public EncryptionService(@Value("${smalltalk.encryption.key:}") String configuredKey,
+                             @Value("${smalltalk.encryption.key-file}") String keyFile) {
+        this.masterKey = configuredKey.isBlank()
+                ? loadOrCreateKey(Path.of(keyFile))
+                : decodeKey(configuredKey, "SMALLTALK_ENCRYPTION_KEY");
     }
-       public EncryptionService() {
-        this.encryptionEngine = initializeEncryption();
-        this.executorService = Executors.newFixedThreadPool(2);
-    }
-        private Aes256 initializeEncryption() {
+
+    /** @param context binds the ciphertext to its place (sender and field), so it cannot be moved elsewhere */
+    public byte[] encrypt(byte[] plain, String chatId, String context) {
+        byte[] iv = new byte[IV_BYTES];
+        random.nextBytes(iv);
         try {
-            byte[] key = new byte[32];
-        
-            for (int i = 0; i < key.length; i++) {
-                key[i] = (byte) i;
-            }
-            
-            return new Aes256(key);
-        } catch (Exception e) {
-            e.printStackTrace();
-            throw new RuntimeException("Failed to initialize Aes256", e);
+            byte[] encrypted = cipher(Cipher.ENCRYPT_MODE, iv, chatId, context).doFinal(plain);
+            return ByteBuffer.allocate(IV_BYTES + encrypted.length).put(iv).put(encrypted).array();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Could not encrypt the message", e);
         }
     }
 
-    private byte[] padData(byte[] input) {
-        int padLength = 16 - (input.length % 16);
-        byte[] paddedInput = Arrays.copyOf(input, input.length + padLength);
-        for (int i = input.length; i < paddedInput.length; i++) {
-            paddedInput[i] = (byte) padLength;
+    /** @throws GeneralSecurityException when the key is wrong or the stored bytes were changed */
+    public byte[] decrypt(byte[] stored, String chatId, String context) throws GeneralSecurityException {
+        if (stored.length < IV_BYTES + TAG_BITS / 8) {
+            throw new GeneralSecurityException("Encrypted content is too short");
         }
-        return paddedInput;
+        byte[] iv = new byte[IV_BYTES];
+        System.arraycopy(stored, 0, iv, 0, IV_BYTES);
+        return cipher(Cipher.DECRYPT_MODE, iv, chatId, context)
+                .doFinal(stored, IV_BYTES, stored.length - IV_BYTES);
     }
 
-    public CompletableFuture<byte[]> encryptAsync(byte[] dataToEncrypt) {
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                // System.out.println("Encrypting data of length: " + dataToEncrypt.length);
-                byte[] paddedData = padData(dataToEncrypt);
-                byte[] result = new byte[paddedData.length];
-                for (int i = 0; i < paddedData.length; i += 16) {
-                    byte[] block = Arrays.copyOfRange(paddedData, i, i + 16);
-                    byte[] encryptedBlock = encryptionEngine.encrypt(block);
-                    System.arraycopy(encryptedBlock, 0, result, i, 16);
-                }
-                // System.out.println("Encryption complete. Result length: " + result.length);
-                return result;
-            } catch (Exception e) {
-                // System.err.println("Encryption failed: " + e.getMessage());
-                throw new RuntimeException("Failed to encrypt data", e);
+    private Cipher cipher(int mode, byte[] iv, String chatId, String context) throws GeneralSecurityException {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(masterKey, "HmacSHA256"));
+        byte[] chatKey = mac.doFinal(("smalltalk:chat:" + chatId).getBytes(StandardCharsets.UTF_8));
+
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(mode, new SecretKeySpec(chatKey, "AES"), new GCMParameterSpec(TAG_BITS, iv));
+        cipher.updateAAD(context.getBytes(StandardCharsets.UTF_8));
+        return cipher;
+    }
+
+    private byte[] loadOrCreateKey(Path file) {
+        try {
+            if (!Files.exists(file)) {
+                createKeyFile(file);
             }
-        }, executorService);
-    }
-
-    private byte[] removePadding(byte[] paddedData) {
-        if (paddedData.length == 0 || paddedData.length % 16 != 0) {
-            throw new IllegalArgumentException("Invalid padded data length");
+            return decodeKey(Files.readString(file), file.toString());
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not read or create the encryption key file " + file, e);
         }
-        int padLength = paddedData[paddedData.length - 1] & 0xFF;
-        if (padLength < 1 || padLength > 16) {
-            throw new IllegalArgumentException("Invalid padding length: " + padLength);
+    }
+
+    private void createKeyFile(Path file) throws IOException {
+        byte[] key = new byte[KEY_BYTES];
+        random.nextBytes(key);
+        Path directory = file.toAbsolutePath().getParent();
+        Files.createDirectories(directory);
+        try {
+            if (Files.getFileStore(directory).supportsFileAttributeView("posix")) {
+                Files.createFile(file, PosixFilePermissions.asFileAttribute(
+                        PosixFilePermissions.fromString("rw-------")));
+            } else {
+                Files.createFile(file);
+            }
+        } catch (FileAlreadyExistsException e) {
+            return;     // another instance created it first
         }
-        for (int i = paddedData.length - padLength; i < paddedData.length; i++) {
-            if ((paddedData[i] & 0xFF) != padLength) {
-                throw new IllegalArgumentException("Invalid padding values");
-            }
+        Files.writeString(file, Base64.getEncoder().encodeToString(key), StandardOpenOption.WRITE);
+        log.warn("Created a new message encryption key in {}. Back it up: without it, stored messages cannot be read.", file);
+    }
+
+    private static byte[] decodeKey(String base64, String source) {
+        byte[] key;
+        try {
+            key = Base64.getDecoder().decode(base64.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("The encryption key in " + source + " is not valid Base64");
         }
-        return Arrays.copyOf(paddedData, paddedData.length - padLength);
-    }
-
-    public CompletableFuture<byte[]> decryptAsync(byte[] encryptedData) {
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                // System.out.println("Decrypting data of length: " + encryptedData.length);
-                if (encryptedData.length % 16 != 0) {
-                    throw new IllegalArgumentException("Encrypted data length must be multiple of 16");
-                }
-                byte[] decrypted = new byte[encryptedData.length];
-                for (int i = 0; i < encryptedData.length; i += 16) {
-                    byte[] block = Arrays.copyOfRange(encryptedData, i, i + 16);
-                    byte[] decryptedBlock = encryptionEngine.decrypt(block);
-                    System.arraycopy(decryptedBlock, 0, decrypted, i, 16);
-                }
-                byte[] unpaddedData = removePadding(decrypted);
-                // System.out.println("Decryption complete. Result length: " + unpaddedData.length);
-                return unpaddedData;
-            } catch (Exception e) {
-                // System.err.println("Decryption failed: " + e.getMessage());
-                throw new RuntimeException("Failed to decrypt data", e);
-            }
-        }, executorService);
-    }
-
-    public CompletableFuture<byte[]> encryptStringAsync(String text) {
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                // System.out.println("Encrypting string of length: " + text.length());
-                byte[] encrypted = encryptionEngine.encryptString(text);
-                // System.out.println("Encryption complete. Result length: " + encrypted.length);
-                return encrypted;
-            } catch (Exception e) {
-                // System.err.println("String encryption failed: " + e.getMessage());
-                throw new RuntimeException("Failed to encrypt string", e);
-            }
-        }, executorService);
-    }
-
-    public CompletableFuture<String> decryptToStringAsync(byte[] encryptedData) {
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                // System.out.println("Decrypting to string, data length: " + encryptedData.length);
-                String decrypted = encryptionEngine.decryptToString(encryptedData);
-                // System.out.println("Decryption complete. Result length: " + decrypted.length());
-                return decrypted;
-            } catch (Exception e) {
-                // System.err.println("String decryption failed: " + e.getMessage());
-                throw new RuntimeException("Failed to decrypt to string", e);
-            }
-        }, executorService);
-    }
-
-    public void shutdown() {
-        executorService.shutdown();
-    }
-
-    public byte[] encrypt(String message) {
-        // TODO Auto-generated method stub
-        throw new UnsupportedOperationException("Unimplemented method 'encrypt'");
+        if (key.length != KEY_BYTES) {
+            throw new IllegalStateException("The encryption key in " + source + " must be exactly 32 bytes");
+        }
+        return key;
     }
 }

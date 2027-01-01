@@ -1,399 +1,193 @@
 package mu.smalltalk.Services;
 
-import java.time.LocalDateTime;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
+import java.util.Optional;
+import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.annotation.Cacheable;
-import org.springframework.cache.annotation.CacheEvict;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import mu.smalltalk.Repositories.MessageRepository;
+import mu.smalltalk.Services.GlobalMessageBroadcaster.ChatEvent;
+import mu.smalltalk.Services.GlobalMessageBroadcaster.EventType;
+import mu.smalltalk.entitis.Group;
 import mu.smalltalk.entitis.Message;
 
+/** Sends, reads and deletes messages. Every operation checks that the user belongs to the chat. */
 @Service
 public class ChatService {
-    
-    @Autowired
-    private MessageRepository messageRepository;
-    
-    @Autowired
-    private MessageService messageService;
-    
-    // הגדרות מותאמות לשיחות גדולות
-    private static final int INITIAL_LOAD_SIZE = 20; // טוען רק 20 הודעות אחרונות בהתחלה
-    private static final int PAGINATION_SIZE = 50;
-    private static final int MAX_PAGE_SIZE = 100; // הקטנת הגבול המקסימלי
-    private static final int CACHE_SIZE = 200; // מספר הודעות בקאש
-    
-    /**
-     * הוספת הודעה עם אופטימיזציה
-     */
-    @CacheEvict(value = {"groupMessages", "latestMessages"}, key = "#groupId")
-    public void addGroupMessage(String message, String groupId, String senderId) {
+
+    public static final int MAX_TEXT_LENGTH = 5_000;
+    /** A MongoDB document is limited to 16 MB, including the encryption overhead. */
+    public static final int MAX_FILE_BYTES = 12 * 1024 * 1024;
+
+    public record MessagePage(List<ChatMessage> messages, boolean hasOlder) { }
+
+    public record MediaFile(byte[] content, String mimeType) { }
+
+    private static final Logger log = LoggerFactory.getLogger(ChatService.class);
+    private static final int ENCRYPTION_VERSION = 1;
+
+    // Only types that a browser shows without running scripts. SVG is excluded on purpose.
+    private static final Set<String> IMAGE_TYPES = Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
+    private static final Set<String> SOUND_TYPES = Set.of("audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav",
+            "audio/ogg", "audio/webm", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/flac");
+
+    private final MessageRepository messageRepository;
+    private final GroupService groupService;
+    private final EncryptionService encryptionService;
+    private final GlobalMessageBroadcaster broadcaster;
+
+    public ChatService(MessageRepository messageRepository, GroupService groupService,
+                       EncryptionService encryptionService, GlobalMessageBroadcaster broadcaster) {
+        this.messageRepository = messageRepository;
+        this.groupService = groupService;
+        this.encryptionService = encryptionService;
+        this.broadcaster = broadcaster;
+    }
+
+    public void sendText(String chatId, String senderId, String text) {
+        Group chat = groupService.requireMember(chatId, senderId);
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException("The message is empty");
+        }
+        if (text.length() > MAX_TEXT_LENGTH) {
+            throw new IllegalArgumentException("The message is too long (up to " + MAX_TEXT_LENGTH + " characters)");
+        }
+        Message message = new Message(senderId, chatId);
+        message.setTextContent(encrypt(message, "text", text.strip().getBytes(StandardCharsets.UTF_8)));
+        save(message, chat);
+    }
+
+    public void sendFile(String chatId, String senderId, String fileName, String mimeType, byte[] content) {
+        Group chat = groupService.requireMember(chatId, senderId);
+        if (content.length == 0 || content.length > MAX_FILE_BYTES) {
+            throw new IllegalArgumentException("The file is empty or larger than "
+                    + MAX_FILE_BYTES / 1024 / 1024 + " MB");
+        }
+        Message message = new Message(senderId, chatId);
+        message.setMediaContentType(mediaTypeOf(mimeType));
+        message.setMimeType(mimeType);
+        message.setFileName(encrypt(message, "name", fileName.getBytes(StandardCharsets.UTF_8)));
+        message.setMediaContent(encrypt(message, "media", content));
+        save(message, chat);
+    }
+
+    /** The newest messages of a chat, oldest first. */
+    public MessagePage getMessages(String chatId, String userId, int limit) {
+        groupService.requireMember(chatId, userId);
+        List<Message> stored = messageRepository.findLatest(chatId, PageRequest.of(0, limit + 1));
+        boolean hasOlder = stored.size() > limit;
+        List<ChatMessage> messages = new ArrayList<>();
+        stored.stream().limit(limit).forEach(message -> toChatMessage(message).ifPresent(messages::add));
+        Collections.reverse(messages);
+        return new MessagePage(messages, hasOlder);
+    }
+
+    public Optional<ChatMessage> getMessage(String messageId, String userId) {
+        return messageRepository.findById(messageId).flatMap(message -> {
+            groupService.requireMember(message.getChatId(), userId);
+            return toChatMessage(message);
+        });
+    }
+
+    /** The decrypted file of a message, or empty when it was deleted or cannot be read. */
+    public Optional<MediaFile> getMedia(String messageId, String userId) {
+        Message message = messageRepository.findById(messageId).orElse(null);
+        if (message == null || message.isDeleted()) {
+            return Optional.empty();
+        }
+        groupService.requireMember(message.getChatId(), userId);
+        if (message.getEncryptionVersion() == 0) {
+            return LegacyMessageParser.parse(message)
+                    .filter(content -> content.media() != null)
+                    .map(content -> new MediaFile(content.media(), safeMimeType(content.mimeType())));
+        }
         try {
-            byte[] messageBytes = message.getBytes();
-            messageService.saveTextMessage(senderId, groupId, messageBytes, groupId);
-        } catch (Exception e) {
-            // System.err.println("Error adding group message: " + e.getMessage());
-            throw new RuntimeException("Failed to save message", e);
+            return Optional.of(new MediaFile(decrypt(message, "media", message.getMediaContent()),
+                    safeMimeType(message.getMimeType())));
+        } catch (GeneralSecurityException e) {
+            log.error("Could not decrypt the file of message {}", messageId);
+            return Optional.empty();
         }
     }
-    
-    /**
-     * טעינה ראשונית מהירה - רק הודעות אחרונות
-     */
-    @Cacheable(value = "latestMessages", key = "#groupId")
-    public List<String> getInitialMessages(String groupId) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            return new ArrayList<>();
+
+    /** Erases the content of the user's own message and leaves a "deleted" mark. */
+    public void deleteMessage(String messageId, String userId) {
+        Message message = messageRepository.findById(messageId)
+                .orElseThrow(() -> new IllegalArgumentException("Message not found"));
+        Group chat = groupService.requireMember(message.getChatId(), userId);
+        if (!userId.equals(message.getSenderID())) {
+            throw new SecurityException("You can delete only your own messages");
         }
-        
+        message.setDeleted(true);
+        message.setTextContent(null);
+        message.setMediaContent(null);
+        message.setFileName(null);
+        message.setMediaContentType(null);
+        message.setMimeType(null);
+        messageRepository.save(message);
+        broadcaster.broadcast(new ChatEvent(EventType.MESSAGE_DELETED, chat.getId(), messageId), chat.getUsers());
+    }
+
+    static String mediaTypeOf(String mimeType) {
+        if (mimeType != null && IMAGE_TYPES.contains(mimeType)) {
+            return "IMAGE";
+        }
+        return mimeType != null && SOUND_TYPES.contains(mimeType) ? "SOUND" : "FILE";
+    }
+
+    private static String safeMimeType(String mimeType) {
+        return mediaTypeOf(mimeType).equals("FILE") ? "application/octet-stream" : mimeType;
+    }
+
+    private void save(Message message, Group chat) {
+        message.setEncryptionVersion(ENCRYPTION_VERSION);
+        Message saved = messageRepository.save(message);
+        broadcaster.broadcast(new ChatEvent(EventType.NEW_MESSAGE, chat.getId(), saved.getId()), chat.getUsers());
+    }
+
+    private Optional<ChatMessage> toChatMessage(Message message) {
+        if (message.isDeleted()) {
+            return Optional.of(view(message, "", null, null, null, null, false));
+        }
+        if (message.getEncryptionVersion() == 0) {
+            return LegacyMessageParser.parse(message)
+                    .map(content -> view(message, content.text(), content.mediaType(), content.mimeType(), null, null, false));
+        }
         try {
-            // טוען רק הודעות אחרונות עם projection
-            return loadLatestMessagesOptimized(groupId, INITIAL_LOAD_SIZE);
-        } catch (Exception e) {
-            // System.err.println("Error loading initial messages: " + e.getMessage());
-            return new ArrayList<>();
+            boolean isFile = message.getMediaContentType() != null;
+            byte[] stored = isFile ? message.getFileName() : message.getTextContent();
+            String value = new String(decrypt(message, isFile ? "name" : "text", stored), StandardCharsets.UTF_8);
+            return Optional.of(view(message, isFile ? "" : value, message.getMediaContentType(), message.getMimeType(),
+                    isFile ? value : null, Base64.getEncoder().encodeToString(stored), false));
+        } catch (GeneralSecurityException e) {
+            log.error("Could not decrypt message {}. Was the encryption key changed?", message.getId());
+            return Optional.of(view(message, "", null, null, null, null, true));
         }
     }
-    
-    /**
-     * טעינה מהירה עם projection - טוען רק שדות נחוצים
-     */
-    private List<String> loadLatestMessagesOptimized(String groupId, int limit) {
-        try {
-            Pageable pageable = PageRequest.of(0, limit);
-            
-            // שימוש בקוורי מותאם עם projection
-            List<Message> messages = messageRepository.findByChatIdOrderByTimeDesc(groupId, pageable);
-            
-            if (messages == null || messages.isEmpty()) {
-                return new ArrayList<>();
-            }
-            
-            // המרה מהירה והיפוך סדר
-            List<String> result = messages.stream()
-                    .map(this::convertMessageToStringFast)
-                    .filter(msg -> msg != null && !msg.isEmpty())
-                    .collect(Collectors.toList());
-            
-            java.util.Collections.reverse(result);
-            return result;
-            
-        } catch (Exception e) {
-            // System.err.println("Error in optimized message loading: " + e.getMessage());
-            return new ArrayList<>();
-        }
+
+    private static ChatMessage view(Message message, String text, String mediaType, String mimeType,
+                                    String fileName, String cipherText, boolean unreadable) {
+        return new ChatMessage(message.getId(), message.getSenderID(), message.getTime(), text, mediaType,
+                mimeType, fileName, cipherText, message.isDeleted(), unreadable);
     }
-    
-    /**
-     * המרה מהירה של הודעה לטקסט
-     */
-    private String convertMessageToStringFast(Message message) {
-        if (message == null) {
-            return "";
-        }
-        
-        try {
-            // בדיקה מהירה של תוכן טקסט
-            if (message.getTextContent() != null && message.getTextContent().length > 0) {
-                return new String(message.getTextContent());
-            }
-            
-            // אם יש מדיה - החזרת תיאור קצר
-            if (message.getMediaContent() != null && message.getMediaContent().length > 0) {
-                return "[" + (message.getMediaContentType() != null ? message.getMediaContentType() : "Media") + "]";
-            }
-            
-            return "";
-            
-        } catch (Exception e) {
-            return "";
-        }
+
+    private byte[] encrypt(Message message, String field, byte[] value) {
+        return encryptionService.encrypt(value, message.getChatId(), field + ":" + message.getSenderID());
     }
-    
-    /**
-     * טעינת הודעות נוספות עם אופטימיזציה
-     */
-    public List<String> loadMoreMessages(String groupId, int page) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            return new ArrayList<>();
+
+    private byte[] decrypt(Message message, String field, byte[] value) throws GeneralSecurityException {
+        if (value == null) {
+            throw new GeneralSecurityException("Missing content");
         }
-        
-        try {
-            // התחלה מדף 1 (דף 0 הוא ההודעות הראשונות)
-            Pageable pageable = PageRequest.of(page, PAGINATION_SIZE);
-            
-            // שימוש בקוורי מותאם
-            List<Message> olderMessages = messageRepository.findByChatIdOrderByTimeAsc(groupId, pageable);
-            
-            if (olderMessages == null || olderMessages.isEmpty()) {
-                return new ArrayList<>();
-            }
-            
-            return olderMessages.stream()
-                    .map(this::convertMessageToStringFast)
-                    .filter(msg -> msg != null && !msg.isEmpty())
-                    .collect(Collectors.toList());
-                    
-        } catch (Exception e) {
-            // System.err.println("Error loading more messages: " + e.getMessage());
-            return new ArrayList<>();
-        }
-    }
-    
-    /**
-     * טעינה אסינכרונית מהירה
-     */
-    @Async
-    public CompletableFuture<List<String>> loadMoreMessagesAsync(String groupId, int page) {
-        try {
-            List<String> messages = loadMoreMessages(groupId, page);
-            return CompletableFuture.completedFuture(messages);
-        } catch (Exception e) {
-            // System.err.println("Error in async message loading: " + e.getMessage());
-            return CompletableFuture.completedFuture(new ArrayList<>());
-        }
-    }
-    
-    /**
-     * טעינה אסינכרונית בסיסית - לתאימות עם קוד ישן
-     */
-    @Async
-    public CompletableFuture<List<String>> loadMessagesAsync(String groupId) {
-        try {
-            List<String> messages = getInitialMessages(groupId);
-            return CompletableFuture.completedFuture(messages);
-        } catch (Exception e) {
-            // System.err.println("Error in async message loading: " + e.getMessage());
-            return CompletableFuture.completedFuture(new ArrayList<>());
-        }
-    }
-    
-    /**
-     * טעינה אסינכרונית עם גודל מותאם אישית
-     */
-    @Async
-    public CompletableFuture<List<String>> loadMessagesAsync(String groupId, int size) {
-        try {
-            List<String> messages = loadLatestMessagesOptimized(groupId, size);
-            return CompletableFuture.completedFuture(messages);
-        } catch (Exception e) {
-            // System.err.println("Error in async message loading: " + e.getMessage());
-            return CompletableFuture.completedFuture(new ArrayList<>());
-        }
-    }
-    
-    /**
-     * ספירה מהירה עם קאש
-     */
-    @Cacheable(value = "messageCount", key = "#groupId")
-    public long getMessageCount(String groupId) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            return 0;
-        }
-        
-        try {
-            return messageRepository.countByChatIdOptimized(groupId);
-        } catch (Exception e) {
-            // System.err.println("Error counting messages: " + e.getMessage());
-            return 0;
-        }
-    }
-    
-    /**
-     * טעינת חלק מההודעות לפי טווח זמן
-     */
-    public List<String> getMessagesByTimeRange(String groupId, long startTime, long endTime) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            return new ArrayList<>();
-        }
-        
-        try {
-            List<Message> messages = messageRepository.findByChatIdAndTimeRange(groupId, startTime, endTime);
-            
-            return messages.stream()
-                    .map(this::convertMessageToStringFast)
-                    .filter(msg -> msg != null && !msg.isEmpty())
-                    .collect(Collectors.toList());
-                    
-        } catch (Exception e) {
-            // System.err.println("Error loading messages by time range: " + e.getMessage());
-            return new ArrayList<>();
-        }
-    }
-    
-    /**
-     * טעינה מהירה עם batch processing
-     */
-    public List<String> loadMessagesBatch(String groupId, int batchSize, int batchNumber) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            return new ArrayList<>();
-        }
-        
-        if (batchSize <= 0 || batchSize > MAX_PAGE_SIZE) {
-            batchSize = PAGINATION_SIZE;
-        }
-        
-        try {
-            Pageable pageable = PageRequest.of(batchNumber, batchSize, Sort.by(Sort.Direction.ASC, "time"));
-            
-            List<Message> messages = messageRepository.findByChatIdProjectedSorted(groupId);
-            
-            // לקיחת הבאצ' הרצוי
-            int startIndex = batchNumber * batchSize;
-            int endIndex = Math.min(startIndex + batchSize, messages.size());
-            
-            if (startIndex >= messages.size()) {
-                return new ArrayList<>();
-            }
-            
-            return messages.subList(startIndex, endIndex).stream()
-                    .map(this::convertMessageToStringFast)
-                    .filter(msg -> msg != null && !msg.isEmpty())
-                    .collect(Collectors.toList());
-                    
-        } catch (Exception e) {
-            // System.err.println("Error in batch loading: " + e.getMessage());
-            return new ArrayList<>();
-        }
-    }
-    
-    /**
-     * ניקוי קאש מותאם
-     */
-    @CacheEvict(value = {"groupMessages", "latestMessages", "messageCount"}, key = "#groupId")
-    public void clearGroupCache(String groupId) {
-        // הקאש ינוקה אוטומטית
-    }
-    
-    /**
-     * ניקוי כל הקאש
-     */
-    @CacheEvict(value = {"groupMessages", "latestMessages", "messageCount"}, allEntries = true)
-    public void clearAllCaches() {
-        // הקאש ינוקה אוטומטית
-    }
-    
-    /**
-     * בדיקה מהירה אם יש הודעות
-     */
-    public boolean hasMessages(String groupId) {
-        return getMessageCount(groupId) > 0;
-    }
-    
-    /**
-     * טעינה חכמה - טוען כמות משתנה לפי גודל השיחה
-     */
-    public List<String> getMessagesAdaptive(String groupId) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            return new ArrayList<>();
-        }
-        
-        try {
-            long totalMessages = getMessageCount(groupId);
-            
-            int loadSize;
-            if (totalMessages < 100) {
-                // שיחה קטנה - טוען הכל
-                loadSize = (int) totalMessages;
-            } else if (totalMessages < 1000) {
-                // שיחה בינונית - טוען 50 אחרונות
-                loadSize = 50;
-            } else {
-                // שיחה גדולה - טוען רק 20 אחרונות
-                loadSize = INITIAL_LOAD_SIZE;
-            }
-            
-            return loadLatestMessagesOptimized(groupId, loadSize);
-            
-        } catch (Exception e) {
-            // System.err.println("Error in adaptive loading: " + e.getMessage());
-            return new ArrayList<>();
-        }
-    }
-    
-    public List<String> getGroupMessages(String groupId) {
-        return getInitialMessages(groupId);
-    }
-   
-    public List<String> getGroupMessages(String groupId, int pageSize) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            return new ArrayList<>();
-        }
-        
-        if (pageSize <= 0 || pageSize > MAX_PAGE_SIZE) {
-            pageSize = PAGINATION_SIZE;
-        }
-        
-        try {
-            return loadLatestMessagesOptimized(groupId, pageSize);
-        } catch (Exception e) {
-            // System.err.println("Error loading group messages with pagination: " + e.getMessage());
-            return new ArrayList<>();
-        }
-    }
-    
-    /**
-     * טעינה אסינכרונית סטנדרטית - לתאימות עם קוד ישן
-     */
-    @Async
-    public CompletableFuture<List<String>> getGroupMessagesAsync(String groupId) {
-        try {
-            List<String> messages = getInitialMessages(groupId);
-            return CompletableFuture.completedFuture(messages);
-        } catch (Exception e) {
-            // System.err.println("Error in async message loading: " + e.getMessage());
-            return CompletableFuture.completedFuture(new ArrayList<>());
-        }
-    }
-    
-    /**
-     * קבלת הודעות אחרונות - לתאימות עם קוד ישן
-     */
-    public List<String> getLatestMessages(String groupId, int count) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            return new ArrayList<>();
-        }
-        
-        if (count <= 0) {
-            count = 10;
-        }
-        
-        try {
-            return loadLatestMessagesOptimized(groupId, count);
-        } catch (Exception e) {
-            // System.err.println("Error loading latest messages: " + e.getMessage());
-            return new ArrayList<>();
-        }
-    }
-    
-    /**
-     * טעינת הודעות נוספות עם offset - לתאימות עם קוד ישן
-     */
-    public List<String> loadMoreMessages(String groupId, int offset, int limit) {
-        if (groupId == null || groupId.trim().isEmpty()) {
-            return new ArrayList<>();
-        }
-        
-        if (limit <= 0 || limit > MAX_PAGE_SIZE) {
-            limit = PAGINATION_SIZE;
-        }
-        
-        try {
-            int page = Math.max(0, offset / limit);
-            return loadMoreMessages(groupId, page);
-        } catch (Exception e) {
-            // System.err.println("Error loading more messages: " + e.getMessage());
-            return new ArrayList<>();
-        }
+        return encryptionService.decrypt(value, message.getChatId(), field + ":" + message.getSenderID());
     }
 }
