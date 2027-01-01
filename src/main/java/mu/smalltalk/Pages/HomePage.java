@@ -97,13 +97,13 @@ public class HomePage extends VerticalLayout {
             .set("margin", "20px auto")
             .set("display", "block");
         
-        H3 subtitle = new H3("Secure End-to-End Encrypted Communication Platform");
+        H3 subtitle = new H3("Private messaging with encrypted storage");
         subtitle.getStyle()
             .set("font-weight", "400")
             .set("margin-top", "16px")
             .set("margin-bottom", "32px");
         
-        Paragraph description = new Paragraph("SmallTalk provides a comprehensive solution for the growing need for privacy and data security through an End-to-End encryption mechanism. Designed for private and group conversations, encrypted file sharing in real-time, ensuring complete protection of user data.");
+        Paragraph description = new Paragraph("Private chats, groups and file sharing in real time. Every message and file is encrypted before it is saved, so a leaked database does not reveal your conversations.");
         description.getStyle()
             .set("max-width", "800px")
             .set("margin", "0 auto 32px")
@@ -181,9 +181,9 @@ public class HomePage extends VerticalLayout {
         featuresContainer.setSpacing(true);
         featuresContainer.setPadding(true);
         
-        Div feature1 = createFeatureBox("Private Messaging", "Secure private and group conversations with full end-to-end encryption.");
-        Div feature2 = createFeatureBox("Encrypted File Sharing", "Share files with real-time encryption, ensuring data protection at all times.");
-        Div feature3 = createFeatureBox("Identity Verification", "Advanced authentication mechanisms to verify sender and recipient identities.");
+        Div feature1 = createFeatureBox("Private Messaging", "Private chats and groups, with replies, reactions, editing and read receipts.");
+        Div feature2 = createFeatureBox("Encrypted File Sharing", "Share pictures, audio and any other file. Files are encrypted before they are saved.");
+        Div feature3 = createFeatureBox("Protected Accounts", "Passwords are stored as BCrypt hashes, repeated wrong logins are slowed down, and you can block users.");
         Div feature4 = createFeatureBox("Real-time Sync", "Messages and notifications update in real-time using WebSocket technology.");
         
         featuresContainer.add(feature1, feature2, feature3, feature4);
@@ -225,14 +225,14 @@ public class HomePage extends VerticalLayout {
         
         Div algoDetails = new Div();
         
-        H4 ecdhTitle = new H4("ECDH Key Exchange");
-        Paragraph ecdhDesc = new Paragraph("Elliptic Curve Diffie-Hellman protocol for secure key exchange between users without requiring prior contact or shared secrets.");
+        H4 ecdhTitle = new H4("A Key for Every Chat");
+        Paragraph ecdhDesc = new Paragraph("Each chat has its own encryption key, derived from a master key that is kept outside the database.");
         
         H4 aesTitle = new H4("AES-256 Encryption");
-        Paragraph aesDesc = new Paragraph("Advanced Encryption Standard with 256-bit key size for message encryption, providing one of the strongest encryption levels available today.");
+        Paragraph aesDesc = new Paragraph("Messages, files and file names are encrypted with AES-256 in GCM mode, with a new random value for every message.");
         
-        H4 sigTitle = new H4("Digital Signatures");
-        Paragraph sigDesc = new Paragraph("Cryptographic mechanism to verify message integrity and sender authenticity, preventing tampering and ensuring non-repudiation.");
+        H4 sigTitle = new H4("Tamper Detection");
+        Paragraph sigDesc = new Paragraph("GCM authenticates the stored data, so content that was changed in the database is rejected instead of displayed.");
         
         algoDetails.add(ecdhTitle, ecdhDesc, aesTitle, aesDesc, sigTitle, sigDesc);
         algorithm.add(algoTitle, algoDetails);
@@ -249,10 +249,10 @@ public class HomePage extends VerticalLayout {
             .set("box-shadow", "0 2px 4px rgba(0, 0, 0, 0.05)")
             .set("width", "100%");
         
-        Paragraph benefit1 = new Paragraph("• Complete message confidentiality - preventing access to message content from any external source, including the server itself");
-        Paragraph benefit2 = new Paragraph("• Secure key exchange - creating a communication channel where shared keys are generated dynamically and securely");
-        Paragraph benefit3 = new Paragraph("• Identity authentication - mechanism that verifies sender and recipient identities without relying on third parties");
-        Paragraph benefit4 = new Paragraph("• Real-time performance and synchronization - combining advanced security with high response speed");
+        Paragraph benefit1 = new Paragraph("• Confidential storage - the database holds only encrypted content");
+        Paragraph benefit2 = new Paragraph("• Separate keys - one chat cannot be read with the key of another");
+        Paragraph benefit3 = new Paragraph("• Members only - every read and every action checks that you belong to the chat");
+        Paragraph benefit4 = new Paragraph("• Real-time updates - messages appear immediately for everyone in the chat");
         
         benefits.add(benefit1, benefit2, benefit3, benefit4);
         
@@ -293,13 +293,13 @@ public class HomePage extends VerticalLayout {
         H3 archTitle = new H3("Three-Tier Architecture");
         
         H4 tier1Title = new H4("Presentation Layer");
-        Paragraph tier1Desc = new Paragraph("Built with Vaadin framework, providing a secure and responsive user interface with client-side encryption capabilities.");
+        Paragraph tier1Desc = new Paragraph("Built with Vaadin framework, providing a responsive user interface for computers and phones.");
         
         H4 tier2Title = new H4("Business Logic Layer");
-        Paragraph tier2Desc = new Paragraph("Powered by Spring Boot and TomCat server, handling core business logic, REST API, WebSocket communication, and security protocols.");
+        Paragraph tier2Desc = new Paragraph("Powered by Spring Boot and TomCat server, handling the business logic, permissions, encryption and WebSocket communication.");
         
         H4 tier3Title = new H4("Data Layer");
-        Paragraph tier3Desc = new Paragraph("MongoDB NoSQL database for flexible document storage, high performance, and native encryption support.");
+        Paragraph tier3Desc = new Paragraph("MongoDB NoSQL database for flexible document storage, with indexes for fast loading of chats.");
         
         architecture.add(archTitle, tier1Title, tier1Desc, tier2Title, tier2Desc, tier3Title, tier3Desc);
         
@@ -316,7 +316,7 @@ public class HomePage extends VerticalLayout {
         Paragraph protocol1 = new Paragraph("• WebSocket for real-time bi-directional communication");
         Paragraph protocol2 = new Paragraph("• HTTP/HTTPS for client-server communication");
         Paragraph protocol3 = new Paragraph("• TCP for reliable data transfer");
-        Paragraph protocol4 = new Paragraph("• SSL/TLS for secure data transmission");
+        Paragraph protocol4 = new Paragraph("• SSL/TLS when the site is served over HTTPS");
         
         protocols.add(protocolTitle, protocol1, protocol2, protocol3, protocol4);
         
@@ -339,7 +339,7 @@ public class HomePage extends VerticalLayout {
         H3 projectInfo = new H3("SmallTalk Project");
         projectInfo.getStyle().set("margin-bottom", "16px");
         
-        Paragraph projectDesc = new Paragraph("A secure end-to-end encrypted communication platform developed as a final project for Software Engineering.");
+        Paragraph projectDesc = new Paragraph("A messaging platform with encrypted storage, developed as a final project for Software Engineering.");
         projectDesc.getStyle()
             .set("max-width", "600px")
             .set("margin", "0 auto 24px");

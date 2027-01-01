@@ -1,6 +1,8 @@
 package mu.smalltalk.entitis;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
@@ -28,6 +30,9 @@ public class Message {
     private LocalDateTime time;
     private int encryptionVersion;
     private boolean deleted;
+    private LocalDateTime editedAt;
+    private String replyToId;
+    private List<Reaction> reactions = new ArrayList<>();
 
     public Message() { }
 
@@ -70,6 +75,13 @@ public class Message {
 
     public int getEncryptionVersion() { return encryptionVersion; }
     public void setEncryptionVersion(int encryptionVersion) { this.encryptionVersion = encryptionVersion; }
+
+    public LocalDateTime getEditedAt() { return editedAt; }
+
+    public String getReplyToId() { return replyToId; }
+    public void setReplyToId(String replyToId) { this.replyToId = replyToId; }
+
+    public List<Reaction> getReactions() { return reactions == null ? List.of() : reactions; }
 
     public boolean isDeleted() { return deleted; }
     public void setDeleted(boolean deleted) { this.deleted = deleted; }

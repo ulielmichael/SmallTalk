@@ -14,7 +14,7 @@ import mu.smalltalk.entitis.User;
 class UserServiceTest {
 
     private final UserRepository users = mock(UserRepository.class);
-    private final UserService service = new UserService(users);
+    private final UserService service = new UserService(users, null);
 
     @Test
     void registersWithNormalizedEmailAndHashedPassword() {

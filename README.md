@@ -14,13 +14,15 @@
 ```bash
 git clone https://github.com/ulielmichael/SmallTalk.git
 cd SmallTalk
-docker compose up -d
+docker compose up -d mongo
 mvn spring-boot:run
 ```
 
 <div dir="rtl">
 
 האתר נפתח בכתובת http://localhost:8080. יוצרים שני משתמשים ב-Signup, ונכנסים עם השני בחלון גלישה בסתר כדי לנסות צ'אט.
+
+אפשר גם להריץ את כל המערכת ב-Docker, בלי Java ו-Maven: `docker compose up -d --build`. בדיקת תקינות: `/actuator/health`.
 
 ## הגדרות (משתני סביבה)
 
@@ -40,7 +42,8 @@ mvn spring-boot:run
 </div>
 
 ```bash
-mvn test                      # does not need MongoDB
+mvn test                      # database tests are skipped
+TEST_MONGODB_URI=mongodb://localhost:27017 mvn test   # all tests, in temporary databases
 mvn -Pproduction package      # creates target/smalltalk-0.0.1-SNAPSHOT.jar
 java -jar target/smalltalk-0.0.1-SNAPSHOT.jar
 ```
@@ -50,8 +53,9 @@ java -jar target/smalltalk-0.0.1-SNAPSHOT.jar
 ## אבטחה: מה יש ומה עדיין אין
 
 - תוכן הודעות, קבצים ושמות קבצים נשמרים מוצפנים ב-AES-256-GCM, עם מפתח נפרד לכל צ'אט. סיסמאות נשמרות כ-BCrypt.
+- כל קריאה וכל פעולה נבדקות בשרת מול רשימת חברי הצ'אט. קבצים שאינם תמונה או שמע מוגשים להורדה בלבד.
 - **זו עדיין אינה הצפנה מקצה לקצה.** ההצפנה מתבצעת בשרת, ולכן מי ששולט בשרת יכול לקרוא הודעות. המחלקות `ECDHService` ו-`DigitalSignatureService` קיימות בקוד אך אינן מחוברות לצ'אט.
 - הודעות שנשמרו בגרסה הראשונה מוצגות כרגיל, אך נשארות לא מוצפנות במסד הנתונים.
-- בסביבה אמיתית יש להריץ מאחורי HTTPS.
+- בסביבה אמיתית יש להריץ מאחורי שרת HTTPS, עם `COOKIE_SECURE=true` ו-`FORWARD_HEADERS=framework`.
 
 </div>

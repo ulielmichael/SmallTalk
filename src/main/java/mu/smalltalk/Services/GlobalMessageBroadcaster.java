@@ -15,9 +15,10 @@ import com.vaadin.flow.shared.Registration;
 @Component
 public class GlobalMessageBroadcaster {
 
-    public enum EventType { NEW_MESSAGE, MESSAGE_DELETED, CHATS_CHANGED, PRESENCE }
+    public enum EventType { NEW_MESSAGE, MESSAGE_CHANGED, READ, TYPING, CHATS_CHANGED, PRESENCE }
 
-    public record ChatEvent(EventType type, String chatId, String messageId) { }
+    /** @param userId who caused the event, or null when it does not matter */
+    public record ChatEvent(EventType type, String chatId, String messageId, String userId) { }
 
     private record Listener(String userId, Consumer<ChatEvent> consumer) { }
 
@@ -52,7 +53,7 @@ public class GlobalMessageBroadcaster {
     }
 
     private void presenceChanged() {
-        ChatEvent event = new ChatEvent(EventType.PRESENCE, null, null);
+        ChatEvent event = new ChatEvent(EventType.PRESENCE, null, null, null);
         listeners.forEach(listener -> deliver(listener, event));
     }
 

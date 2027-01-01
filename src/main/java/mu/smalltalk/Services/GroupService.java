@@ -42,7 +42,8 @@ public class GroupService {
     public List<Group> getUserGroups(String userId) {
         return groupRepository.findByUsersContaining(userId).stream()
                 .filter(group -> group.getUsers().contains(userId))
-                .sorted(Comparator.comparing(Group::getName, String.CASE_INSENSITIVE_ORDER))
+                .sorted(Comparator.comparing(Group::getLastMessageAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(Group::getName, String.CASE_INSENSITIVE_ORDER))
                 .toList();
     }
 
@@ -93,9 +94,31 @@ public class GroupService {
         return updated;
     }
 
+    /** Removes a member. Members may remove themselves; only the owner may remove others. */
+    public void removeMember(String groupId, String actingUserId, String memberId) {
+        Group group = requireMember(groupId, actingUserId);
+        if (group.isDirect()) {
+            throw new IllegalArgumentException("A private chat cannot be left");
+        }
+        if (!actingUserId.equals(memberId) && !canManage(group, actingUserId)) {
+            throw new SecurityException("Only the group owner can remove members");
+        }
+        Update update = new Update().pull("users", memberId);
+        if (memberId.equals(group.getOwnerId())) {
+            group.getUsers().stream().filter(id -> !id.equals(memberId)).findFirst()
+                    .ifPresent(next -> update.set("ownerId", next));
+        }
+        mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(groupId)), update, Group.class);
+        chatsChanged(groupId, group.getUsers());    // includes the removed member
+    }
+
     /** Groups made by the first version have no owner, so any member may manage them. */
     public boolean canManage(Group group, String userId) {
         return !group.isDirect() && (group.getOwnerId() == null || group.getOwnerId().equals(userId));
+    }
+
+    Group getGroup(String groupId) {
+        return groupRepository.findById(groupId).orElseThrow();
     }
 
     /** Returns the chat, or fails when the user does not belong to it. */
@@ -112,6 +135,6 @@ public class GroupService {
     }
 
     private void chatsChanged(String chatId, Collection<String> userIds) {
-        broadcaster.broadcast(new ChatEvent(EventType.CHATS_CHANGED, chatId, null), userIds);
+        broadcaster.broadcast(new ChatEvent(EventType.CHATS_CHANGED, chatId, null, null), userIds);
     }
 }

@@ -5,7 +5,6 @@ import com.vaadin.flow.component.html.Anchor;
 import com.vaadin.flow.component.html.H3;
 import com.vaadin.flow.component.html.Image;
 import com.vaadin.flow.component.html.Nav;
-import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.orderedlayout.FlexComponent;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 
@@ -39,7 +38,7 @@ public class NavBar extends HorizontalLayout {
             links.add(page("", "Home", currentPage));
         }
         if (user != null) {
-            Span name = new Span(user.getFullName());
+            Anchor name = page("profile", user.getFullName(), currentPage);
             name.addClassName("st-nav-user");
             links.add(page("chat", "Chat", currentPage), page("logout", "Logout", currentPage), name);
         } else {

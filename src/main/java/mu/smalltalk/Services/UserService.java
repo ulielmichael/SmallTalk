@@ -1,5 +1,6 @@
 package mu.smalltalk.Services;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -9,8 +10,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -19,6 +25,7 @@ import com.vaadin.flow.server.VaadinService;
 import com.vaadin.flow.server.VaadinSession;
 
 import mu.smalltalk.Repositories.UserRepository;
+import mu.smalltalk.entitis.ProfilePicture;
 import mu.smalltalk.entitis.User;
 
 /** Registration, login and the user of the current session. */
@@ -26,6 +33,8 @@ import mu.smalltalk.entitis.User;
 public class UserService {
 
     public static final int MIN_PASSWORD_LENGTH = 8;
+    public static final int MAX_BIO_LENGTH = 200;
+    public static final int MAX_PICTURE_BYTES = 2 * 1024 * 1024;
     private static final int MAX_PASSWORD_BYTES = 72;       // BCrypt ignores anything longer
     private static final int MAX_FAILED_LOGINS = 5;
     private static final Duration LOCK_TIME = Duration.ofMinutes(1);
@@ -34,11 +43,13 @@ public class UserService {
     private record Failures(int count, Instant last) { }
 
     private final UserRepository userRepository;
+    private final MongoTemplate mongoTemplate;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final Map<String, Failures> failedLogins = new ConcurrentHashMap<>();
 
-    public UserService(UserRepository userRepository) {
+    public UserService(UserRepository userRepository, MongoTemplate mongoTemplate) {
         this.userRepository = userRepository;
+        this.mongoTemplate = mongoTemplate;
     }
 
     public static User getAuthenticatedUser() {
@@ -56,21 +67,19 @@ public class UserService {
         VaadinSession.getCurrent().setAttribute(USER_KEY, user);
     }
 
+    /** Updates the remembered user after a profile change. */
+    public void refreshSession(User user) {
+        VaadinSession.getCurrent().setAttribute(USER_KEY, user);
+    }
+
     public User registerUser(String fullName, String email, String password) {
         String cleanName = fullName == null ? "" : fullName.trim();
         String cleanEmail = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
-        if (cleanName.isEmpty() || cleanName.length() > 60) {
-            throw new IllegalArgumentException("Please enter your full name");
-        }
+        checkName(cleanName);
         if (!cleanEmail.matches("[^\\s@|]+@[^\\s@|]+\\.[^\\s@|]+")) {
             throw new IllegalArgumentException("Please enter a valid email address");
         }
-        if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
-            throw new IllegalArgumentException("Password must have at least " + MIN_PASSWORD_LENGTH + " characters");
-        }
-        if (password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
-            throw new IllegalArgumentException("Password is too long");
-        }
+        checkNewPassword(password);
         try {
             return userRepository.insert(new User(cleanName, cleanEmail, passwordEncoder.encode(password)));
         } catch (DuplicateKeyException e) {
@@ -93,6 +102,77 @@ public class UserService {
         }
         failedLogins.remove(key);
         return user.get();
+    }
+
+    public User getUser(String userId) {
+        return userRepository.findById(userId).orElseThrow(() -> new IllegalArgumentException("User not found"));
+    }
+
+    public User updateProfile(String userId, String fullName, String bio) {
+        String cleanName = fullName == null ? "" : fullName.trim();
+        String cleanBio = bio == null ? "" : bio.trim();
+        checkName(cleanName);
+        if (cleanBio.length() > MAX_BIO_LENGTH) {
+            throw new IllegalArgumentException("Bio can have up to " + MAX_BIO_LENGTH + " characters");
+        }
+        update(userId, new Update().set("fullName", cleanName).set("bio", cleanBio));
+        return getUser(userId);
+    }
+
+    public void changePassword(String userId, String currentPassword, String newPassword) {
+        User user = getUser(userId);
+        if (currentPassword == null || !passwordMatches(user, currentPassword)) {
+            throw new IllegalArgumentException("The current password is wrong");
+        }
+        checkNewPassword(newPassword);
+        update(userId, new Update().set("password", passwordEncoder.encode(newPassword)));
+    }
+
+    public void setBlocked(String userId, String otherUserId, boolean blocked) {
+        update(userId, blocked ? new Update().addToSet("blockedUsers", otherUserId)
+                : new Update().pull("blockedUsers", otherUserId));
+    }
+
+    public boolean hasBlocked(String userId, String otherUserId) {
+        return userRepository.findById(userId).map(user -> user.getBlockedUsers().contains(otherUserId)).orElse(false);
+    }
+
+    public void savePicture(String userId, String mimeType, byte[] content) {
+        if (!"IMAGE".equals(ChatService.mediaTypeOf(mimeType)) || content.length > MAX_PICTURE_BYTES) {
+            throw new IllegalArgumentException("Please choose a PNG, JPEG, GIF or WebP picture of up to 2 MB");
+        }
+        mongoTemplate.save(new ProfilePicture(userId, content, mimeType));
+    }
+
+    public Optional<ProfilePicture> getPicture(String userId) {
+        return Optional.ofNullable(mongoTemplate.findById(userId, ProfilePicture.class));
+    }
+
+    /** Which of these users have a picture, without loading the pictures. */
+    public Map<String, String> getPictureTypes(Collection<String> userIds) {
+        Query query = Query.query(Criteria.where("_id").in(userIds));
+        query.fields().exclude("content");
+        return mongoTemplate.find(query, ProfilePicture.class).stream()
+                .collect(Collectors.toMap(ProfilePicture::userId, ProfilePicture::mimeType));
+    }
+
+    private void update(String userId, Update update) {
+        mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(userId)), update, User.class);
+    }
+
+    private static void checkName(String name) {
+        if (name.isEmpty() || name.length() > 60) {
+            throw new IllegalArgumentException("Please enter your full name (up to 60 characters)");
+        }
+    }
+
+    private static void checkNewPassword(String password) {
+        if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
+            throw new IllegalArgumentException("Password must have at least " + MIN_PASSWORD_LENGTH + " characters");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new IllegalArgumentException("Password is too long");
+        }
     }
 
     public List<User> getOtherUsers(String userId) {

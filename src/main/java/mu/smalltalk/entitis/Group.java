@@ -1,5 +1,6 @@
 package mu.smalltalk.entitis;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 
 import org.springframework.data.annotation.Id;
@@ -15,6 +16,7 @@ public class Group {
     private String name;                // null in old documents, where the id was the name
     private String ownerId;             // null in old documents
     private boolean direct;             // true for a private chat
+    private LocalDateTime lastMessageAt;
     @Indexed
     private ArrayList<String> users = new ArrayList<>();   // emails (user ids)
 
@@ -43,6 +45,10 @@ public class Group {
 
     public String getOwnerId() {
         return ownerId;
+    }
+
+    public LocalDateTime getLastMessageAt() {
+        return lastMessageAt;
     }
 
     public boolean isDirect() {
