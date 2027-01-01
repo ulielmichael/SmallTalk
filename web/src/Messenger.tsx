@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { api, ApiError, errorText, type Chat, type LiveEvent, type Me, type Message, type MessagePage } from './api'
+import { api, ApiError, errorText, pictureUrl, type Chat, type LiveEvent, type Me, type Message, type MessagePage } from './api'
 import { Bubble } from './Bubble'
 import { Composer } from './Composer'
 import { ConfirmDialog, MembersDialog, PeopleDialog, ProfileDialog, SearchDialog } from './Dialogs'
 import { colorOf, Face, GroupFace } from './Face'
 import { useLive } from './live'
-import { stage, type Actor } from './stage'
+import { stage, type Actor, type IslandInfo, type Weather } from './stage'
 import { day, hour } from './time'
 
 const PAGE = 40
+const HOME = 'home'
 type Open = 'chat' | 'group' | 'add' | 'members' | 'search' | 'profile' | null
 type Question = { title: string; text: string; action: string; run: () => Promise<unknown> }
 
@@ -77,16 +78,22 @@ export function Messenger({ me, onProfile, onLogout }: { me: Me; onProfile: () =
       return
     }
     if (event.type === 'NEW_MESSAGE' && event.chatId) stopTyping(event.chatId)
-    if (event.type === 'NEW_MESSAGE' && isOpen && event.userId && event.userId !== me.id) stage.hop(event.userId)
+    if (event.type === 'NEW_MESSAGE' && event.chatId && event.userId && event.userId !== me.id) stage.hop(event.chatId, isOpen ? event.userId : undefined)
     if (isOpen && ['NEW_MESSAGE', 'MESSAGE_CHANGED', 'READ'].includes(event.type)) loadMessages()
     if (event.type !== 'MESSAGE_CHANGED' && (event.type !== 'READ' || event.userId === me.id)) loadChats()
   }, () => { loadChats(); loadMessages() })
 
-  // The people of the open chat stand in the 3D scene, in the element with data-slot="cast".
-  useEffect(() => { stage.setGate(false) }, [])
-  const cast: Actor[] = chat ? castOf(chat, me, typing[chat.id]) : ['a', 'c'].map((id) => ({ id, color: colorOf(id), state: 'awake' }))
-  const castKey = JSON.stringify(cast)
-  useEffect(() => { stage.setCast(JSON.parse(castKey)) }, [castKey])
+  // In the 3D scene every chat is an island. Without an open chat, the user's own island is in the middle.
+  useEffect(() => { stage.setGate(false); stage.setCast([]) }, [])
+  const islands: IslandInfo[] = [
+    { id: HOME, people: [{ id: me.id, color: colorOf(me.id), state: 'awake' }], weather: 'sun', flowers: 12 },
+    ...(chats ?? []).map((one) => ({
+      id: one.id, people: castOf(one, me, typing[one.id]), weather: weatherOf(one, me, typing[one.id]),
+      flowers: one.id === chatId ? page?.messages.length ?? 0 : 0,
+    })),
+  ]
+  const islandsKey = JSON.stringify(islands)
+  useEffect(() => { stage.setIslands(JSON.parse(islandsKey), chat?.id ?? HOME) }, [islandsKey, chat?.id])
 
   const show = (id: string | null) => {
     if (id === chatId) return
@@ -119,8 +126,10 @@ export function Messenger({ me, onProfile, onLogout }: { me: Me; onProfile: () =
       <main>
         {!live.connected && <p className="offline" role="status">החיבור נותק. מתחברים מחדש…</p>}
         {!chat
-          ? <div className="empty"><div className="stand" data-slot="cast"><Face id="c" online size={88} /><Face id="a" online size={120} /></div><p>עם מי מדברים?</p></div>
+          ? <div className="empty"><div className="stand" data-slot="island"><Face id={me.id} online hasPicture={me.hasPicture} size={150} /></div><p>עם מי מדברים?</p></div>
           : <div className="chat">
+              <div className="stand" data-slot="island" title={WEATHER[weatherOf(chat, me, typing[chat.id])]}><ChatFace chat={chat} me={me} typing={typing[chat.id]} /></div>
+              <section className="talk" aria-label={titleOf(chat, me)}>
               <ChatHeader chat={chat} me={me} typing={typing[chat.id]} showCipher={showCipher} onBack={() => show(null)}
                 onOpen={setOpen} onCipher={() => setShowCipher(!showCipher)}
                 onBlock={() => attempt(() => api.setBlocked(chat.id, !chat.blocked).then(loadChats))}
@@ -154,6 +163,7 @@ export function Messenger({ me, onProfile, onLogout }: { me: Me; onProfile: () =
                   if (done) { setReply(null); setEditing(null) }
                   return done
                 }} />
+              </section>
             </div>}
       </main>
 
@@ -184,11 +194,30 @@ function castOf(chat: Chat, me: Me, typing?: string): Actor[] {
     .toSorted((a, b) => Number(b.online) - Number(a.online)).slice(0, 6)
     .map(({ id, online }) => ({ id, color: colorOf(id), state: typing === id ? 'typing' : online ? 'awake' : 'asleep' }))
 }
+
+const WEEK = 7 * 24 * 60 * 60 * 1000
+/** Wind: someone is typing. Rain: messages wait for the user, and many of them make a storm. Snow: a week of silence. */
+function weatherOf(chat: Chat, me: Me, typing?: string): Weather {
+  if (typing) return 'wind'
+  if (chat.unread > 0) return chat.unread >= 5 ? 'storm' : 'rain'
+  if (chat.lastMessageAt && Date.now() - Date.parse(chat.lastMessageAt) > WEEK) return 'snow'
+  return chat.members.some((person) => person.id !== me.id && person.online) ? 'sun' : 'night'
+}
+const WEATHER: Record<Weather, string> = {
+  sun: 'שמש: יש כאן מישהו עכשיו', wind: 'רוח: מישהו מקליד', rain: 'גשם: מחכים לתשובה ממך', storm: 'סערה: הרבה הודעות מחכות לך',
+  night: 'לילה: אף אחד לא כאן כרגע', snow: 'שלג: לא דיברתם יותר משבוע',
+}
 const titleOf = (chat: Chat, me: Me) => chat.direct ? otherOf(chat, me)?.name ?? 'משתמש לא ידוע' : chat.name
 
 function ChatFace({ chat, me, typing }: { chat: Chat; me: Me; typing?: string }) {
   const other = otherOf(chat, me)
   return chat.direct && other ? <Face {...other} typing={typing === other.id} /> : <GroupFace ids={chat.members.map((one) => one.id)} />
+}
+
+/** The 3D people have no photos, so a photo stands beside the name. */
+function Photo({ chat, me }: { chat: Chat; me: Me }) {
+  const other = chat.direct && otherOf(chat, me)
+  return other && other.hasPicture ? <img className="photo-of" src={pictureUrl(other.id)} alt="" /> : null
 }
 
 function statusOf(chat: Chat, me: Me, typing?: string) {
@@ -204,11 +233,15 @@ function statusOf(chat: Chat, me: Me, typing?: string) {
 
 function ChatRow({ chat, me, current, typing, onOpen }: { chat: Chat; me: Me; current: boolean; typing?: string; onOpen: () => void }) {
   const time = chat.lastMessageAt && (day(chat.lastMessageAt) === 'היום' ? hour(chat.lastMessageAt) : day(chat.lastMessageAt))
+  const status = !typing && chat.unread > 0 ? 'מחכים לתשובה ממך' : statusOf(chat, me, typing)
   return (
     <button className="chat-row" aria-current={current || undefined} onClick={onOpen}>
-      <ChatFace chat={chat} me={me} typing={typing} />
-      <span className="names"><bdi>{titleOf(chat, me)}</bdi><small className={typing ? 'typing-text' : ''}><bdi>{statusOf(chat, me, typing)}</bdi></small></span>
-      <span className="side"><small>{time}</small>{chat.unread > 0 && <span className="unread" aria-label={`${chat.unread} שלא נקראו`}>{chat.unread > 99 ? '99+' : chat.unread}</span>}</span>
+      <span className="isle" data-island={current ? undefined : chat.id} title={WEATHER[weatherOf(chat, me, typing)]}><ChatFace chat={chat} me={me} typing={typing} /></span>
+      <span className="sign">
+        <Photo chat={chat} me={me} />
+        <span className="names"><bdi>{titleOf(chat, me)}</bdi><small className={typing ? 'typing-text' : ''}><bdi>{status}</bdi></small></span>
+        <span className="side"><small>{time}</small>{chat.unread > 0 && <span className="unread" aria-label={`${chat.unread} שלא נקראו`}>{chat.unread > 99 ? '99+' : chat.unread}</span>}</span>
+      </span>
     </button>
   )
 }
@@ -223,8 +256,7 @@ function ChatHeader({ chat, me, typing, showCipher, onBack, onOpen, onCipher, on
   return (
     <header className="chat-header">
       <button className="icon back" onClick={onBack} aria-label="חזרה לצ׳אטים">→</button>
-      <div className="stand" data-slot="cast"><ChatFace chat={chat} me={me} typing={typing} /></div>
-      <div className="plate">
+      <Photo chat={chat} me={me} />
       <div className="names">
         <h2><bdi>{titleOf(chat, me)}</bdi></h2>
         <small className={typing ? 'typing-text' : ''} aria-live="polite"><bdi>{statusOf(chat, me, typing)}</bdi></small>
@@ -241,7 +273,6 @@ function ChatHeader({ chat, me, typing, showCipher, onBack, onOpen, onCipher, on
             {chat.direct ? item(chat.blocked ? 'ביטול החסימה' : 'חסימה', onBlock, !chat.blocked) : item('עזיבת הקבוצה', onLeave, true)}
           </div>
         )}
-      </div>
       </div>
     </header>
   )

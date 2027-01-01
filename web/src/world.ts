@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import type { Actor, WorldApi } from './stage'
+import { Balloon, shared, vinyl } from './balloon'
+import { Archipelago } from './islands'
+import type { WorldApi } from './stage'
 import { currentSky, type Sky } from './sky'
 import letters from './wordmark.json'
 
@@ -43,131 +45,22 @@ function skyMaterial() {
         vec2 center = vec2(-0.12 * aspect, 0.9 - lift * 0.1);
         float d = distance(p, center);
         color += glow * 0.22 * exp(-d * 7.0);
-        color = mix(color, glow, smoothstep(0.052, 0.046, d));
+        color = mix(color, glow, smoothstep(0.052, 0.046, d) * (1.0 - smoothstep(0.2, 0.9, lift))); // each island has its own sun
         vec2 cell = floor(p * 46.0), inside = fract(p * 46.0) - 0.5;
         float seed = hash(cell);
         float star = step(0.93, seed) * smoothstep(0.13, 0.0, length(inside - (vec2(hash(cell + 3.0), hash(cell + 7.0)) - 0.5) * 0.7));
         color += star * stars * smoothstep(0.35, 0.8, y) * (0.65 + 0.35 * sin(time * 1.5 + seed * 400.0));
+        // Now and then a shooting star.
+        float turn = floor(time / 7.0), run = fract(time / 7.0) * 7.0;
+        vec2 start = vec2((hash(vec2(turn, 1.0)) - 0.3) * aspect * 0.8, 0.75 + hash(vec2(turn, 2.0)) * 0.25);
+        vec2 way = normalize(vec2(-1.0, -0.42));
+        vec2 gone = p - start - way * run * 0.9;
+        float along = dot(gone, -way), side = abs(dot(gone, vec2(way.y, -way.x)));
+        color += vec3(1.0, 0.95, 0.85) * step(0.1, stars) * step(0.0, along) * smoothstep(0.22, 0.0, along) * smoothstep(0.003, 0.0, side) * smoothstep(1.0, 0.5, run);
         gl_FragColor = vec4(color, 1.0);
         #include <colorspace_fragment>
       }`,
   })
-}
-
-/** A shiny vinyl surface, as on a balloon. */
-const vinyl = (color: string) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 0.8 })
-
-function balloonGeometry() {
-  const geometry = new THREE.SphereGeometry(1, 72, 52)
-  const at = geometry.attributes.position as THREE.BufferAttribute
-  const tail = new THREE.Vector3(-0.62, -0.78, 0.08).normalize()
-  const v = new THREE.Vector3()
-  for (let i = 0; i < at.count; i++) {
-    v.fromBufferAttribute(at, i)
-    const angle = v.angleTo(tail)
-    const pull = 0.62 * Math.exp(-((angle / 0.24) ** 2))
-    v.multiply(new THREE.Vector3(1.08, 0.94, 0.8)).addScaledVector(tail, pull)
-    at.setXYZ(i, v.x, v.y, v.z)
-  }
-  geometry.computeVertexNormals()
-  return geometry
-}
-
-const shared = {
-  balloon: balloonGeometry(),
-  eye: new THREE.SphereGeometry(0.15, 24, 18),
-  spark: new THREE.SphereGeometry(0.045, 12, 8),
-  lid: new THREE.TorusGeometry(0.16, 0.035, 10, 24, Math.PI),
-  black: new THREE.MeshPhysicalMaterial({ color: '#10172b', roughness: 0.15, clearcoat: 1 }),
-  white: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
-}
-
-/** One person: a speech balloon that looks at the pointer, sleeps when away, and bounces. */
-class Balloon {
-  readonly group = new THREE.Group()
-  private readonly body = new THREE.Group()
-  private readonly eyes: { holder: THREE.Group; open: THREE.Group; lid: THREE.Mesh; side: number }[] = []
-  private readonly skin: THREE.MeshPhysicalMaterial
-  private readonly phase = Math.random() * 10
-  private stretch = 0
-  private speed = 0
-  private spin = 0
-  private shut = 0
-  private nextBlink = 2 + Math.random() * 3
-  private readonly look = new THREE.Vector2()
-  actor: Actor
-  leaving = false
-  size = 0
-
-  constructor(actor: Actor) {
-    this.actor = actor
-    this.skin = vinyl(actor.color)
-    const skin = new THREE.Mesh(shared.balloon, this.skin)
-    skin.userData.balloon = this
-    this.body.add(skin)
-    for (const side of [-1, 1]) {
-      const holder = new THREE.Group()
-      const open = new THREE.Group()
-      const ball = new THREE.Mesh(shared.eye, shared.black)
-      ball.scale.set(1, 1.15, 0.5)
-      const spark = new THREE.Mesh(shared.spark, shared.white)
-      spark.position.set(0.05, 0.07, 0.07)
-      open.add(ball, spark)
-      const lid = new THREE.Mesh(shared.lid, shared.black)
-      lid.rotation.z = Math.PI
-      holder.add(open, lid)
-      this.body.add(holder)
-      this.eyes.push({ holder, open, lid, side })
-    }
-    this.group.add(this.body)
-    this.group.scale.setScalar(0.001)
-  }
-
-  poke(power = 1) { this.speed -= 7 * power; this.spin += 0.5 * power * (Math.random() < 0.5 ? -1 : 1) }
-
-  update(dt: number, time: number, target: THREE.Vector3, size: number, pointer: THREE.Vector3, still: boolean) {
-    const { state, shy } = this.actor
-    const asleep = state === 'asleep'
-    const talking = state === 'typing'
-    this.size = damp(this.size, this.leaving ? 0 : size, this.leaving ? 9 : 6, dt)
-    this.speed += (-170 * this.stretch - 9 * this.speed) * dt
-    this.stretch = clamp(this.stretch + this.speed * dt, -0.45, 0.45)
-    this.spin = damp(this.spin, 0, 3, dt)
-    const t = still ? 0 : time + this.phase
-    const beat = talking && !still ? Math.abs(Math.sin(t * 7)) * 0.07 : 0
-    const breath = still ? 0 : Math.sin(t * (asleep ? 1 : 1.7)) * 0.018
-    const tall = 1 + this.stretch + beat + breath
-    this.body.scale.set(1 / Math.sqrt(tall), tall, 1 / Math.sqrt(tall))
-
-    this.group.position.x = damp(this.group.position.x, target.x, 7, dt)
-    this.group.position.y = target.y + (still ? 0 : Math.sin(t * 0.9) * 0.07 * this.size) - (asleep ? 0.06 * this.size : 0)
-    this.group.position.z = target.z
-    this.group.scale.setScalar(Math.max(this.size, 0.001))
-
-    const away = pointer.clone().sub(this.group.position)
-    const wantX = asleep ? 0 : talking ? Math.sin(t * 2.2) * 0.8 : clamp(away.x / 4, -1, 1)
-    const wantY = asleep ? -0.4 : talking ? 0.1 : clamp(away.y / 3, -1, 1)
-    this.look.set(damp(this.look.x, shy ? 0.9 : wantX, 6, dt), damp(this.look.y, shy ? 0.5 : wantY, 6, dt))
-    this.body.rotation.set(-this.look.y * 0.22, this.look.x * 0.42 + this.spin, (asleep ? -0.2 : 0) + this.spin * 0.3 + (still ? 0 : Math.sin(t * 0.7) * 0.03))
-
-    this.nextBlink -= dt
-    if (this.nextBlink < -0.13) this.nextBlink = 2 + Math.random() * 4
-    this.shut = damp(this.shut, asleep || shy || this.nextBlink < 0 ? 1 : 0, 28, dt)
-    for (const eye of this.eyes) {
-      const yaw = eye.side * 0.33 + this.look.x * 0.16
-      const pitch = 0.1 + this.look.y * 0.14
-      const out = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
-      eye.holder.position.copy(out).multiply(new THREE.Vector3(1.08, 0.94, 0.8)).multiplyScalar(1.01)
-      eye.holder.rotation.set(-pitch, yaw, 0)
-      eye.open.scale.set(1, 1 - this.shut * 0.95, 1)
-      eye.open.visible = this.shut < 0.8
-      eye.lid.visible = this.shut >= 0.8
-    }
-    this.skin.color.set(this.actor.color)
-    if (asleep) this.skin.color.lerp(new THREE.Color('#8b93a8'), 0.35)
-  }
-
-  dispose() { this.skin.dispose() }
 }
 
 const ground = (x: number, z: number) => -2.15 - 0.018 * x * x + 0.22 * Math.sin(x * 0.55 + 1) * Math.cos(z * 0.4) + (z < 0 ? z * 0.02 : -z * 0.05)
@@ -250,21 +143,24 @@ function meadow(small: boolean, time: { value: number }) {
 function clouds(small: boolean) {
   const heaps = Array.from({ length: small ? 6 : 10 }, (_, i) => ({
     x: randFloatSpread(22), y: -3.4 + (i % 7) * 1.5 + randFloatSpread(0.5), z: -3 - (i % 4) * 2.4, drift: randFloat(0.06, 0.16), size: randFloat(0.55, 1.15),
+    low: false,
     balls: Array.from({ length: 9 }, (_, n) => ({ x: (n - 4) * 0.42 + randFloatSpread(0.2), y: randFloat(0, 0.42) * (1 - Math.abs(n - 4) / 5), z: randFloatSpread(0.7), r: 0.62 * (1 - Math.abs(n - 4) / 6.5) + randFloatSpread(0.14) })),
   }))
+  // Far below the islands lies a sea of clouds.
+  for (let i = 0; i < (small ? 5 : 12); i++) heaps.push({ ...heaps[i % heaps.length], low: true, x: -13 + i * (small ? 5 : 2.3), y: -4.5 + (i % 3) * 0.28, z: -2.5 - (i % 3) * 1.6, drift: 0.05 + (i % 3) * 0.03, size: 1.5 + (i % 4) * 0.2 })
   const skin = new THREE.MeshStandardMaterial({ roughness: 1 })
   const mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, small ? 3 : 4), skin, heaps.length * 9)
   mesh.frustumCulled = false
   const place = new THREE.Object3D()
   return {
     mesh, skin,
-    update(time: number, altitude: number, width: number) {
+    update(time: number, altitude: number, width: number, rush: number) {
       let index = 0
       const span = Math.max(width * 2.4, 12)
       for (const heap of heaps) {
-        const x = THREE.MathUtils.euclideanModulo(heap.x + time * heap.drift + span / 2, span) - span / 2
+        const x = THREE.MathUtils.euclideanModulo(heap.x + time * heap.drift + rush * (1 + heap.z * 0.08) + span / 2, span) - span / 2
         // Flying up, clouds pass downwards and come back from above.
-        const y = THREE.MathUtils.euclideanModulo(heap.y + 1.5 - altitude * (1.1 + heap.z * 0.05) * 9 + 5, 11) - 5
+        const y = heap.low ? heap.y - (1 - altitude) * 5 : THREE.MathUtils.euclideanModulo(heap.y + 1.5 - altitude * (1.1 + heap.z * 0.05) * 9 + 5, 11) - 5
         for (const ball of heap.balls) {
           place.position.set(x + ball.x * heap.size, y + ball.y * heap.size, heap.z + ball.z * heap.size)
           place.scale.set(ball.r * heap.size, ball.r * heap.size * 0.86, ball.r * heap.size)
@@ -320,11 +216,46 @@ function wordmark() {
   }
 }
 
+/** A few birds far away. Their wings beat in the shader. */
+function birds(time: { value: number }) {
+  const shape = new THREE.BufferGeometry()
+  shape.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.05, 0, 0, -0.05, 0.24, 0, -0.03, 0, 0, -0.05, 0, 0, 0.05, -0.24, 0, -0.03], 3))
+  const skin = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.6 })
+  skin.onBeforeCompile = (shader) => {
+    shader.uniforms.time = time
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float time;').replace('#include <project_vertex>', `
+      float id = float(gl_InstanceID);
+      transformed.y += abs(transformed.x) * sin(time * 7.0 + id * 1.9) * 0.8;
+      float go = mod(time * 0.55 + 3.0, 30.0) - 15.0;
+      transformed += vec3(go - abs(id - 3.0) * 0.36, 2.0 + (id - 3.0) * 0.16 + sin(time * 0.6 + id) * 0.1, -5.0);
+      #include <project_vertex>`)
+  }
+  const mesh = new THREE.InstancedMesh(shape, skin, 7)
+  const place = new THREE.Matrix4()
+  for (let i = 0; i < 7; i++) mesh.setMatrixAt(i, place)
+  mesh.frustumCulled = false
+  return { mesh, skin }
+}
+
+function paperPlane() {
+  const shape = new THREE.BufferGeometry()
+  const nose = [0, 0, 0.6], left = [-0.42, 0.1, -0.45], right = [0.42, 0.1, -0.45], keel = [0, -0.2, -0.4], a = [-0.07, 0.08, -0.45], b = [0.07, 0.08, -0.45]
+  shape.setAttribute('position', new THREE.Float32BufferAttribute([nose, left, a, nose, b, right, nose, a, keel, nose, keel, b].flat(), 3))
+  shape.computeVertexNormals()
+  return {
+    shape, dot: new THREE.SphereGeometry(1, 10, 8),
+    skin: new THREE.MeshStandardMaterial({ color: '#ffd23e', emissive: '#ffb400', emissiveIntensity: 0.35, roughness: 0.6, side: THREE.DoubleSide }),
+    trail: new THREE.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0.75, depthWrite: false }),
+  }
+}
+
 export function createWorld(canvas: HTMLCanvasElement): WorldApi {
   const small = Math.min(innerWidth, innerHeight) < 600
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
   renderer.toneMapping = THREE.NeutralToneMapping
+  renderer.shadowMap.enabled = !small
+  renderer.shadowMap.type = THREE.PCFShadowMap
   let ratio = Math.min(devicePixelRatio, small ? 1.5 : 2)
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 60)
@@ -336,13 +267,21 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
   backdrop.renderOrder = -1
   const sun = new THREE.DirectionalLight()
   sun.position.set(-3, 6, 6)
+  // Only the big island has shadows, so the shadow picture is small and sharp.
+  sun.castShadow = !small
+  sun.shadow.mapSize.set(1536, 1536)
+  Object.assign(sun.shadow.camera, { left: -2.9, right: 2.9, top: 3.4, bottom: -2.4, near: 1, far: 20 })
+  sun.shadow.normalBias = 0.03
+  sun.shadow.radius = 4
   const fill = new THREE.HemisphereLight()
+  const isles = new Archipelago(scene)
+  const flock = birds(clock)
   const field = meadow(small, clock)
   const heaps = clouds(small)
   const title = wordmark()
   const fog = new THREE.Fog('#ffffff', 13, 30)
   scene.fog = fog
-  scene.add(backdrop, sun, fill, field.group, heaps.mesh, title.group)
+  scene.add(backdrop, sun, fill, field.group, heaps.mesh, title.group, sun.target, flock.mesh)
 
   // What the vinyl reflects: the sky's own colours and two large soft lights.
   const pmrem = new THREE.PMREMGenerator(renderer)
@@ -360,6 +299,8 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
     heaps.skin.envMapIntensity = 0.5
     fog.color.set(look.horizon)
     field.paint(look)
+    isles.paint(look.stars)
+    flock.skin.color.set(look.stars === 1 ? '#a9b8ea' : '#2a2350')
     const room = new THREE.Scene()
     const ball = new THREE.SphereGeometry(10, 32, 16)
     const tint = new Float32Array(ball.attributes.position.count * 3)
@@ -394,6 +335,7 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
     camera.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix()
     sky.uniforms.aspect.value = camera.aspect
+    isles.pixels = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)))
     wake()
   }
 
@@ -409,17 +351,17 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
   let order: string[] = []
   let gate = true
   let altitude = 0
+  let rush = 0
   const pointer = new THREE.Vector2()
   const eyeTarget = new THREE.Vector3()
   const lean = new THREE.Vector2()
 
   type Effect = (dt: number) => boolean // true while it is running
   const effects: Effect[] = []
-  const smallBalloon = new THREE.SphereGeometry(1, 24, 18)
 
   const burst = (emoji: string) => {
     if (calm.matches) return
-    const from = slot('cast')
+    const from = isles.main ? { at: isles.main.group.position.clone().add(new THREE.Vector3(0, isles.main.size * 0.7, 0)) } : slot('cast')
     if (!from) return
     const paper = document.createElement('canvas')
     paper.width = paper.height = 128
@@ -447,35 +389,61 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
     })
   }
 
+  /** A sent message leaves as a paper plane. It circles the island and lands, and a flower grows there. */
+  const plane = paperPlane()
   const send = () => {
     const box = document.querySelector('.writing')?.getBoundingClientRect()
-    const to = slot('cast')
-    if (!box || !to || calm.matches) { cast.get(order[0])?.poke(0.6); return }
+    const isle = isles.main
+    if (!isle) return
+    if (!box || calm.matches) { isle.hop(0.6); return }
     const from = placeOf(box.x + box.width / 2, box.y).setZ(1.5)
-    const middle = from.clone().lerp(to.at, 0.5).add(new THREE.Vector3(0, 1.8, 1.5))
-    const path = new THREE.QuadraticBezierCurve3(from, middle, to.at.clone().setZ(0.4))
-    const skin = vinyl('#ffc928')
-    const drop = new THREE.Mesh(smallBalloon, skin)
-    scene.add(drop)
+    const size = isle.size
+    const round = (angle: number, far: number, high: number) => isle.group.position.clone().add(new THREE.Vector3(Math.cos(angle) * far, high, Math.sin(angle) * far).multiplyScalar(size))
+    const end = isle.nextFlower()
+    const path = new THREE.CatmullRomCurve3([from, round(2.6, 1.5, 0.9), round(1.2, 1.5, 1.2), round(-0.4, 1.35, 1.35), round(-1.9, 1.3, 1.1), round(-3.3, 1, 0.75), end.clone().add(new THREE.Vector3(0, 0.35 * size, 0)), end])
+    const flyer = new THREE.Mesh(plane.shape, plane.skin)
+    const trail = Array.from({ length: 16 }, () => new THREE.Mesh(plane.dot, plane.trail))
+    scene.add(flyer, ...trail)
     let age = 0
+    const ahead = new THREE.Vector3()
     effects.push((dt) => {
-      age += dt / 0.7
+      age += dt / 1.7
       const at = Math.min(age, 1)
-      path.getPoint(at * at * (3 - 2 * at), drop.position)
-      drop.scale.setScalar(0.2 * Math.min(1, age * 6) * (1 - 0.6 * at))
+      path.getPointAt(at, flyer.position)
+      path.getPointAt(Math.min(at + 0.02, 1), ahead)
+      if (at < 0.97) flyer.lookAt(ahead)
+      flyer.rotateZ(Math.sin(at * 9) * 0.5)
+      flyer.scale.setScalar(0.42 * size * Math.min(1, age * 8) * (1 - 0.5 * at))
+      trail.forEach((dot, i) => {
+        const back = at - (i + 1) * 0.016
+        dot.visible = back > 0
+        if (back > 0) path.getPointAt(back, dot.position)
+        dot.scale.setScalar(0.035 * size * (1 - i / 16))
+      })
       if (age < 1) return true
-      scene.remove(drop); skin.dispose()
-      cast.get(order[Math.floor(Math.random() * order.length)])?.poke(0.8)
+      scene.remove(flyer, ...trail)
+      isle.hop(0.8)
       return false
     })
   }
 
   const ray = new THREE.Raycaster()
+  let grip: { x: number; moved: number } | null = null
+  const turn = (event: PointerEvent) => {
+    if (!grip || !isles.main) return
+    const by = event.clientX - grip.x
+    grip.x = event.clientX; grip.moved += Math.abs(by)
+    isles.main.turn(by * 0.009)
+    wake()
+  }
+  const release = () => { grip = null }
   const poke = (event: PointerEvent) => {
-    if ((event.target as Element).closest?.('button, a, input, textarea, form, dialog, aside, .bubble, .composer')) return
+    if ((event.target as Element).closest?.('button, a, input, textarea, form, dialog, aside, .talk')) return
     ray.setFromCamera(new THREE.Vector2((event.clientX / innerWidth) * 2 - 1, 1 - (event.clientY / innerHeight) * 2), camera)
-    const hit = ray.intersectObjects([...[...cast.values()].map((one) => one.group), title.group], true)[0]?.object
-    if (hit?.userData.balloon) (hit.userData.balloon as Balloon).poke()
+    const hit = ray.intersectObjects([...[...cast.values()].map((one) => one.group), title.group, ...isles.targets()], true)[0]?.object
+    if ((event.target as Element).closest?.('.stand')) grip = { x: event.clientX, moved: 0 }
+    if (hit?.userData.island) isles.main?.hop(0.7)
+    else if (hit?.userData.balloon) (hit.userData.balloon as Balloon).poke()
     else if (hit?.userData.letter !== undefined) title.poke(hit.userData.letter)
     wake()
   }
@@ -503,9 +471,20 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
     sky.uniforms.time.value = time
     sky.uniforms.lift.value = altitude
 
+    // Moving to another island, the whole sky rushes by and the camera tilts.
+    isles.update(dt, time, { still, gate, slot, eye: eyeTarget, height: innerHeight, unit: unit() })
+    const speed = still ? 0 : isles.speed
+    rush += speed * dt * 1.6
+    camera.rotateZ(speed * 0.012)
+    camera.position.z += Math.abs(speed) * 0.05
+    if (isles.main) {
+      sun.target.position.copy(isles.main.group.position)
+      sun.position.copy(isles.main.group.position).add(new THREE.Vector3(-4, 6, 6))
+    }
+    flock.mesh.visible = altitude > 0.5
     field.group.visible = altitude < 0.98
     field.group.position.y = -altitude * 7
-    heaps.update(time, altitude, HALF_HEIGHT * camera.aspect)
+    heaps.update(time, altitude, HALF_HEIGHT * camera.aspect, rush)
 
     const head = slot('title')
     title.group.visible = gate ? !!head : altitude < 0.9
@@ -540,7 +519,7 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
 
   const tick = (now: number) => {
     frame = requestAnimationFrame(tick)
-    const busy = now < busyUntil || effects.length > 0 || Math.abs(altitude - (gate ? 0 : 1)) > 0.02
+    const busy = now < busyUntil || effects.length > 0 || isles.busy || Math.abs(altitude - (gate ? 0 : 1)) > 0.02
     // Nothing urgent: half of the frames are enough, and the battery lasts longer.
     if (!busy && !skipped) { skipped = true; return }
     skipped = false
@@ -551,6 +530,7 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
     if (!busy || passed > 500) return
     // A slow device gets fewer pixels before it gets a slow page.
     slow = passed > 26 ? slow + 1 : Math.max(0, slow - 1)
+    if (slow > 40 && sun.castShadow) { sun.castShadow = false; slow = 0 }
     if (slow > 40 && ratio > 0.75) { ratio = Math.max(0.75, ratio * 0.75); slow = 0; resize() }
   }
 
@@ -558,6 +538,9 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
   addEventListener('resize', resize)
   addEventListener('pointermove', move, { passive: true })
   addEventListener('pointerdown', poke)
+  addEventListener('pointermove', turn, { passive: true })
+  addEventListener('pointerup', release)
+  addEventListener('pointercancel', release)
   addEventListener('smalltalk:sky', repaint)
   resize()
   draw(0.016)
@@ -583,14 +566,18 @@ export function createWorld(canvas: HTMLCanvasElement): WorldApi {
       }
       wake()
     },
-    hop(id) { (cast.get(id) ?? cast.get(order[0]))?.poke(1); wake() },
+    setIslands(list, open) { isles.set(list, open); wake() },
+    hop(chat, person) { isles.hop(chat, person); wake() },
     send() { send(); wake() },
-    burst(emoji) { burst(emoji); cast.get(order[0])?.poke(0.5); wake() },
+    burst(emoji) { burst(emoji); isles.main?.hop(0.5); wake() },
     dispose() {
       cancelAnimationFrame(frame)
       removeEventListener('resize', resize)
       removeEventListener('pointermove', move)
       removeEventListener('pointerdown', poke)
+      removeEventListener('pointermove', turn)
+      removeEventListener('pointerup', release)
+      removeEventListener('pointercancel', release)
       removeEventListener('smalltalk:sky', repaint)
       scene.traverse((item) => {
         if (item instanceof THREE.Mesh && item.geometry !== shared.balloon) item.geometry.dispose()

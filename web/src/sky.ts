@@ -8,7 +8,7 @@ const KEY = 'smalltalk-sky'
 
 export function skyChoice(): SkyChoice {
   const saved = localStorage.getItem(KEY)
-  return SKY_CHOICES.find(([name]) => name === saved)?.[0] ?? 'auto'
+  return SKY_CHOICES.find(([name]) => name === saved)?.[0] ?? 'dusk'
 }
 
 export function currentSky(): Sky {

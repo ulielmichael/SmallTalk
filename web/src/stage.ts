@@ -1,9 +1,14 @@
 /** The link between React and the 3D world. Without WebGL every call does nothing, and the page uses flat faces. */
 export type Actor = { id: string; color: string; state: 'awake' | 'asleep' | 'typing'; shy?: boolean }
+/** What is happening in a chat, as weather: see weatherOf in Messenger. */
+export type Weather = 'sun' | 'wind' | 'rain' | 'storm' | 'night' | 'snow'
+export type IslandInfo = { id: string; people: Actor[]; weather: Weather; flowers: number }
 export type WorldApi = {
+  /** Every chat is an island. The open one comes to data-slot="island", the others stay at their data-island row. */
+  setIslands(islands: IslandInfo[], open: string): void
   setGate(gate: boolean): void
   setCast(actors: Actor[]): void
-  hop(id: string): void
+  hop(chat: string, person?: string): void
   send(): void
   burst(emoji: string): void
   dispose(): void
@@ -12,11 +17,13 @@ export type WorldApi = {
 let world: WorldApi | null = null
 let gate = true
 let cast: Actor[] = []
+let islands: [IslandInfo[], string] = [[], '']
 
 export const stage: Omit<WorldApi, 'dispose'> = {
   setGate(value) { gate = value; world?.setGate(value) },
   setCast(actors) { cast = actors; world?.setCast(actors) },
-  hop(id) { world?.hop(id) },
+  setIslands(list, open) { islands = [list, open]; world?.setIslands(list, open) },
+  hop(chat, person) { world?.hop(chat, person) },
   send() { world?.send() },
   burst(emoji) { world?.burst(emoji) },
 }
@@ -31,6 +38,7 @@ export async function openWorld() {
     world = createWorld(canvas)
     world.setGate(gate)
     world.setCast(cast)
+    world.setIslands(...islands)
     root.classList.add('has-world')
     canvas.addEventListener('webglcontextlost', () => {
       root.classList.remove('has-world')
